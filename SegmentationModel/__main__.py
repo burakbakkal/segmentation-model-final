@@ -1,16 +1,13 @@
-"""Direct users to the inference and evaluation Python modules."""
+"""Direct users to the inference Python module."""
 
 import sys
 
 
-COMMANDS = (
-    "python -m SegmentationModel.inference.infer",
-    "python -m SegmentationModel.evaluation.evaluate",
-)
+INFERENCE_COMMAND = "python -m SegmentationModel.inference.infer"
 
 print(
-    "This package has no umbrella CLI or subcommands. Use one module:\n  "
-    + "\n  ".join(COMMANDS),
+    "This package has no umbrella CLI or subcommands. Use:\n  "
+    + INFERENCE_COMMAND,
     file=sys.stderr,
 )
 raise SystemExit(2)

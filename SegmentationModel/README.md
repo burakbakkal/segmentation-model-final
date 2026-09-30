@@ -219,12 +219,10 @@ python -m pydoc -b
 
 ## Commands
 
-Run inference and evaluation directly as Python modules from the repository
-root:
+Run inference directly as a Python module from the repository root:
 
 ```bash
 python -m SegmentationModel.inference.infer --help
-python -m SegmentationModel.evaluation.evaluate --help
 ```
 
 Do not append `.py` when invoking a module with `python -m`. The project is
