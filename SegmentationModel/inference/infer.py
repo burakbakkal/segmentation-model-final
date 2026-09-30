@@ -46,7 +46,7 @@ from .command_line import (
 )
 
 
-def _command_infer_single(args: argparse.Namespace) -> int:
+def _command_infer(args: argparse.Namespace) -> int:
     """Process the WSI shard assigned to one device and serialize its outputs."""
     from .output import save_parent_inference
     from .targets import resolve_inference_targets
@@ -983,7 +983,7 @@ def _inference_worker_entry(
         worker_args._manage_shared_run = False
         worker_args._inference_worker_index = worker_index
         worker_args._assigned_wsi_paths = list(assigned_paths)
-        status = _command_infer_single(worker_args)
+        status = _command_infer(worker_args)
         result_queue.put(
             {
                 "worker_index": worker_index,
@@ -1057,7 +1057,7 @@ def command_infer(args: argparse.Namespace) -> int:
     requested_gpus = args.gpus
     if requested_gpus is None:
         args.device = f"cuda:{args.gpu}" if args.gpu >= 0 else "cpu"
-        return _command_infer_single(args)
+        return _command_infer(args)
 
     # Remove repeated CUDA IDs without changing the user's device priority.
     gpu_ids: list[int] = []
@@ -1076,7 +1076,7 @@ def command_infer(args: argparse.Namespace) -> int:
     if len(gpu_ids) == 1:
         args.device = f"cuda:{gpu_ids[0]}" if gpu_ids[0] >= 0 else "cpu"
         args.gpu = gpu_ids[0]
-        return _command_infer_single(args)
+        return _command_infer(args)
 
     import multiprocessing as mp
     import queue
