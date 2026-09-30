@@ -12,11 +12,6 @@ class DataValidationError(ValueError):
     """Raised when processed patch data cannot be aligned safely."""
 
 
-class RecoverablePipelineError(RuntimeError):
-    """Raised for a per-parent failure that may use the coarse fallback."""
-
-
-
 def record_error(
     path: str | Path,
     stage: str,
