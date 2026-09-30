@@ -56,7 +56,7 @@ segmentation-model-final/
     └── requirements.txt
 ```
 
-`external/OriginalTrident` is retained for comparison with upstream TRIDENT, but inference imports `external/modifiedTRIDENT`. Do not replace `modifiedTRIDENT` with the upstream repository.
+Inference imports `external/modifiedTRIDENT`. Do not replace it with the upstream TRIDENT repository.
 
 ## 3. System requirements
 
