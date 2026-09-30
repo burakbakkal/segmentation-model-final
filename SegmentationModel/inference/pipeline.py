@@ -999,9 +999,6 @@ class SelectiveWSISegmenter(nn.Module):
             if len(names) != len(indices):
                 raise ValueError("Official VISTA-Path classes do not match target indices")
             local_mask = prediction.mask
-            probabilities = prediction.probabilities
-            if probabilities.shape != (len(names), image.height, image.width):
-                raise ValueError("Official VISTA-Path probability shape is invalid")
             if local_mask.shape != (image.height, image.width):
                 raise ValueError("Official VISTA-Path mask shape is invalid")
             if not hasattr(self, "_fine_probability_thresholds"):
@@ -1024,8 +1021,7 @@ class SelectiveWSISegmenter(nn.Module):
             masks[patch_index] = exclusive
             if retain_images:
                 retained_images[patch_index] = output_image
-            # The official-equivalent 40x writer uses the final categorical
-            # mask, so neither the result nor its HDF5 file needs these maps.
+            # Release each prediction as soon as its final categorical mask and
+            # thresholds have been transferred into pipeline-owned structures.
             predictions[position] = None
-            del prediction, probabilities
         return masks, {}, retained_images

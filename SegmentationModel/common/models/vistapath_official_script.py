@@ -23,12 +23,10 @@ from torch import nn
 
 @dataclass(frozen=True)
 class OfficialPatchPrediction:
-    """One official-script mask and its ordered per-class probability maps."""
+    """One official categorical mask and its ordered per-class thresholds."""
 
     mask: np.ndarray
-    probabilities: np.ndarray
     thresholds: np.ndarray
-    tissue_skipped: bool
 
 
 class VistaPathOfficialScriptRunner(nn.Module):
@@ -39,8 +37,6 @@ class VistaPathOfficialScriptRunner(nn.Module):
         repository: str | Path,
         checkpoint: str | Path,
         device: str | torch.device = "cuda",
-        *,
-        python_executable: str | Path | None = None,
     ) -> None:
         super().__init__()
         self.repository = Path(repository).expanduser().resolve()
@@ -55,7 +51,6 @@ class VistaPathOfficialScriptRunner(nn.Module):
             raise FileNotFoundError(
                 f"VISTA-Path checkpoint is missing: {self.checkpoint_path}"
             )
-        self.python_executable = str(python_executable or sys.executable)
         self.device = torch.device(device)
         # Existing fine-only timing code reads the module's device via
         # next(parameters()). The subprocess owns the actual VISTA model.
@@ -155,7 +150,7 @@ class VistaPathOfficialScriptRunner(nn.Module):
                 output_dir = working / "output"
                 image.convert("RGB").save(image_path)
                 command = [
-                    self.python_executable,
+                    sys.executable,
                     str(self.inference_script),
                     "--checkpoint_file", self.checkpoint_path,
                     "--image_file", str(image_path),
@@ -198,24 +193,20 @@ class VistaPathOfficialScriptRunner(nn.Module):
                     raise ValueError("Official categorical mask has invalid class labels")
                 probability_path = output_dir / "crop.npz"
                 skipped = not probability_path.is_file()
-                probabilities = (
-                    np.zeros((len(names), height, width), dtype=np.float32)
-                    if skipped
-                    else self._probabilities_from_npz(probability_path, names, image.size)
-                )
                 if skipped and np.any(mask):
                     raise ValueError("Official VISTA-Path omitted probabilities for a nonempty mask")
-                thresholds = (
-                    np.full(len(names), np.nan, dtype=np.float32)
-                    if skipped
-                    else self._official_thresholds(probabilities)
-                )
+                if skipped:
+                    thresholds = np.full(len(names), np.nan, dtype=np.float32)
+                else:
+                    probabilities = self._probabilities_from_npz(
+                        probability_path, names, image.size
+                    )
+                    thresholds = self._official_thresholds(probabilities)
+                    del probabilities
                 results.append(
                     OfficialPatchPrediction(
                         mask=mask.astype(np.uint8, copy=False),
-                        probabilities=probabilities,
                         thresholds=thresholds,
-                        tissue_skipped=skipped,
                     )
                 )
             print(

@@ -518,18 +518,17 @@ class VistaPathFineSegmenter(nn.Module):
         ) if active_indices else []
         probabilities_by_index = dict(zip(active_indices, active_probabilities))
         predictions: list[OfficialPatchPrediction] = []
+        del active_probabilities
         for index, (image, names) in enumerate(zip(images, candidate_names)):
             width, height = image.size
             tissue = tissue_masks[index]
             if tissue is None:
                 predictions.append(OfficialPatchPrediction(
                     mask=np.zeros((height, width), dtype=np.uint8),
-                    probabilities=np.zeros((len(names), height, width), dtype=np.float32),
                     thresholds=np.full(len(names), np.nan, dtype=np.float32),
-                    tissue_skipped=True,
                 ))
                 continue
-            model_maps = probabilities_by_index[index].numpy()
+            model_maps = probabilities_by_index.pop(index).numpy()
             full_maps = resize_vistapath_probability_maps(model_maps, image.size)
             full_maps[:, tissue == 0] = 0
             thresholds = []
@@ -547,8 +546,6 @@ class VistaPathFineSegmenter(nn.Module):
             )
             predictions.append(OfficialPatchPrediction(
                 mask=mask.astype(np.uint8),
-                probabilities=full_maps,
                 thresholds=thresholds_array,
-                tissue_skipped=False,
             ))
         return predictions
