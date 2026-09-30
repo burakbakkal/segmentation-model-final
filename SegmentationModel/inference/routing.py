@@ -7,17 +7,11 @@ from typing import Sequence
 
 import numpy as np
 
-# CHANGE for SEG Pipeline: normalized entropy is already dimensionless and in
-# [0,1], so expose a direct, interpretable focused-attention default.
-DEFAULT_ATTENTION_NORMALIZED_ENTROPY_THRESHOLD = 0.25
-
-
 @dataclass(frozen=True)
 class RoutingResult:
-    """Hard-routed indices plus eligibility, one-based ranks, and cap size."""
+    """Selected patch indices, one-based priority ranks, and cap size."""
 
     selected_indices: np.ndarray
-    eligible: np.ndarray
     routing_ranks: np.ndarray
     maximum_count: int
 
@@ -37,25 +31,6 @@ class ManualRoutingResult:
     strength_attention_narrowness: np.ndarray
     strength_neighbor_disagreement: np.ndarray
     strength_high_softmax_entropy: np.ndarray
-
-
-def _one_based_ranks_from_descending_scores(
-    scores: np.ndarray,
-    eligible: np.ndarray,
-) -> np.ndarray:
-    """Rank eligible rows by descending score and stored order for ties."""
-    score_values = np.asarray(scores, dtype=np.float32)
-    eligible_values = np.asarray(eligible, dtype=bool)
-    if score_values.shape != eligible_values.shape:
-        raise ValueError("scores and eligible must have the same shape")
-    ranked_indices = sorted(
-        np.flatnonzero(eligible_values).tolist(),
-        key=lambda index: (-float(score_values[index]), index),
-    )
-    ranks = np.zeros(len(eligible_values), dtype=np.int64)
-    for rank, index in enumerate(ranked_indices, start=1):
-        ranks[index] = rank
-    return ranks
 
 
 def normalized_softmax_probabilities_entropy(
@@ -79,29 +54,6 @@ def normalized_softmax_probabilities_entropy(
     entropy = -(probabilities * np.log(positive)).sum(axis=1)
     return (entropy / np.log(probabilities.shape[1])).astype(np.float32)
 
-
-def select_low_confidence_patches(
-    maximum_probabilities: np.ndarray,
-    confidence_threshold: float,
-) -> RoutingResult:
-    """Route every patch at or below a fixed manual confidence threshold.
-
-    This deterministic mode applies no learned thresholds or dynamic cap.
-    """
-    probabilities = np.asarray(maximum_probabilities, dtype=np.float32)
-    if probabilities.ndim != 1:
-        raise ValueError("One maximum target probability is required per patch")
-    if not 0 <= confidence_threshold <= 1:
-        raise ValueError("confidence_threshold must be between zero and one")
-    eligible = probabilities <= confidence_threshold
-    scores = 1.0 - probabilities
-    selected = np.flatnonzero(eligible).astype(np.int64)
-    return RoutingResult(
-        selected,
-        eligible,
-        _one_based_ranks_from_descending_scores(scores, eligible),
-        len(selected),
-    )
 
 
 def select_manual_rule_patches(
@@ -440,7 +392,7 @@ def select_manual_rule_patches(
         routing_ranks[index] = rank
 
     return ManualRoutingResult(
-        routing=RoutingResult(selected, eligible, routing_ranks, maximum_count),
+        routing=RoutingResult(selected, routing_ranks, maximum_count),
         uncertainty_patch=uncertainty,
         narrow_attention_patch=narrow_attention,
         neighbor_disagreement_patch=neighbor_disagreement,
@@ -459,7 +411,7 @@ def select_candidate_classes(
     raw_target_probabilities: np.ndarray,
     minimum_probability: float = 0.0,
     maximum_classes: int | None = None,
-) -> tuple[list[str], np.ndarray]:
+) -> np.ndarray:
     """Choose up to ``maximum_classes`` targets meeting the probability floor.
 
     ``target_class_names`` already comes exclusively from the resolved prompt set,
@@ -479,4 +431,4 @@ def select_candidate_classes(
     top_count = len(probabilities) if maximum_classes is None else min(maximum_classes, len(probabilities))
     indices = np.argsort(-probabilities, kind="stable")[:top_count]
     indices = indices[probabilities[indices] >= minimum_probability]
-    return [target_class_names[index] for index in indices], indices.astype(np.int64)
+    return indices.astype(np.int64)

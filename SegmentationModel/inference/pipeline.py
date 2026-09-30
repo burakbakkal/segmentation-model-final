@@ -476,7 +476,7 @@ class SelectiveWSISegmenter(nn.Module):
             ):
                 merged_indices = list(range(len(configured_target_names)))
             else:
-                _, ordinary_indices = select_candidate_classes(
+                ordinary_indices = select_candidate_classes(
                     configured_target_names,
                     raw_target_probability_np[
                         patch_index, : len(configured_target_names)
