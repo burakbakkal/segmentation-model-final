@@ -33,12 +33,10 @@ def build_pipeline(
     )
 
     vistapath = None
-    if vistapath_execution_mode not in {
-        "batched-official", "official-script", "model-wrapper"
-    }:
+    if vistapath_execution_mode not in {"batched-official", "official-script"}:
         raise ValueError(
-            "vistapath_execution_mode must be 'batched-official', "
-            "'official-script', or 'model-wrapper'"
+            "vistapath_execution_mode must be 'batched-official' or "
+            "'official-script'"
         )
     if vistapath_checkpoint:
         if vistapath_repository is None:
@@ -56,8 +54,5 @@ def build_pipeline(
                 vistapath_repository,
                 vistapath_checkpoint,
                 device,
-            )
-            vistapath.official_equivalent = (
-                vistapath_execution_mode == "batched-official"
             )
     return SelectiveWSISegmenter(conch, vistapath)

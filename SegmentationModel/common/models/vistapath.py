@@ -149,7 +149,6 @@ class VistaPathFineSegmenter(nn.Module):
         self.image_size = int(image_size)
         self.bounding_box_size = int(bounding_box_size)
         self._text_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
-        self.official_equivalent = False
 
     @classmethod
     def from_checkpoint(

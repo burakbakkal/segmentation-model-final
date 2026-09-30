@@ -26,9 +26,6 @@ from ..common.models.vistapath import (
     VISTAPATH_FINE_OUTPUT_SIZE_20X,
     VISTAPATH_SOURCE_CROP_SIZE_20X,
     VistaPathFineSegmenter,
-    merge_vistapath_probability_maps,
-    resize_vistapath_probability_maps,
-    vistapath_otsu_thresholds,
 )
 from ..common.models.vistapath_official_script import VistaPathOfficialScriptRunner
 from .routing import (
@@ -132,7 +129,6 @@ class SelectiveWSISegmenter(nn.Module):
         fine_mask_output_scale: int = 1,
         fine_batch_size: int = 8,
         fine_context_size_20x: int = VISTAPATH_SOURCE_CONTEXT_SIZE,
-        vistapath_probability_threshold: float | None = None,
         retain_fine_patch_images: bool = False,
         coarse_only: bool = False,
         fine_segmentation_only: bool = False,
@@ -182,20 +178,12 @@ class SelectiveWSISegmenter(nn.Module):
             raise ValueError(
                 "coarse-only and fine-segmentation-only modes are mutually exclusive"
             )
-        if (
-            vistapath_probability_threshold is not None
-            and not 0 <= vistapath_probability_threshold <= 1
-        ):
-            raise ValueError(
-                "vistapath_probability_threshold must be between zero and one"
-            )
         if fine_segmentation_only:
             return self._process_vistapath_only(
                 batch,
                 tissue_classes,
                 errors_file,
                 fine_batch_size=fine_batch_size,
-                probability_threshold=vistapath_probability_threshold,
                 retain_images=retain_fine_patch_images,
             )
         if (
@@ -445,7 +433,7 @@ class SelectiveWSISegmenter(nn.Module):
                 fine_mask_output_scale=fine_mask_output_scale,
                 fine_segmentation_backend="none",
                 vistapath_checkpoint="",
-                vistapath_probability_threshold=vistapath_probability_threshold,
+                vistapath_probability_threshold=None,
                 routing_mode=routing_mode,
                 general_routing_rule_combination=general_routing_rule_combination,
                 max_probability_upper_threshold=max_probability_upper_threshold,
@@ -587,12 +575,10 @@ class SelectiveWSISegmenter(nn.Module):
                             batch,
                             candidate_names,
                             candidate_indices,
-                            vistapath_probability_threshold,
                             crop_batch_size=fine_batch_size,
                             trident_patch_reader=trident_patch_reader,
                             retain_images=retain_fine_patch_images,
                             output_center_size=None,
-                            use_bounding_box=False,
                         )
                         fine_masks.update(batch_masks)
                         candidate_probabilities.update(batch_probabilities)
@@ -622,14 +608,12 @@ class SelectiveWSISegmenter(nn.Module):
                                         batch,
                                         candidate_names,
                                         candidate_indices,
-                                        vistapath_probability_threshold,
                                         crop_batch_size=fine_batch_size,
                                         trident_patch_reader=(
                                             trident_patch_reader
                                         ),
                                         retain_images=retain_fine_patch_images,
                                         output_center_size=None,
-                                        use_bounding_box=False,
                                     )
                                 )
                                 fine_masks.update(one_masks)
@@ -703,13 +687,11 @@ class SelectiveWSISegmenter(nn.Module):
                 "vistapath_official_inference_py_per_patch"
                 if isinstance(self.vistapath, VistaPathOfficialScriptRunner)
                 else "vistapath_batched_official_equivalent"
-                if getattr(self.vistapath, "official_equivalent", False)
-                else "vistapath_model_wrapper"
             ),
             vistapath_checkpoint=str(
                 getattr(self.vistapath, "checkpoint_path", "")
             ),
-            vistapath_probability_threshold=vistapath_probability_threshold,
+            vistapath_probability_threshold=None,
             routing_mode=routing_mode,
             general_routing_rule_combination=general_routing_rule_combination,
             max_probability_upper_threshold=max_probability_upper_threshold,
@@ -745,10 +727,7 @@ class SelectiveWSISegmenter(nn.Module):
             fine_segmentation_seconds=fine_seconds,
             model_processing_seconds=model_seconds,
             fine_probability_thresholds=dict(self._fine_probability_thresholds),
-            fine_masks_are_final=(
-                isinstance(self.vistapath, VistaPathOfficialScriptRunner)
-                or bool(getattr(self.vistapath, "official_equivalent", False))
-            ),
+            fine_masks_are_final=True,
             fine_context_size_20x=fine_context_size_20x,
         )
 
@@ -759,7 +738,6 @@ class SelectiveWSISegmenter(nn.Module):
         errors_file: str | Path,
         *,
         fine_batch_size: int,
-        probability_threshold: float | None,
         retain_images: bool,
     ) -> ParentInferenceResult:
         """Run VISTA-Path on every supported native square tile without CONCH."""
@@ -832,7 +810,6 @@ class SelectiveWSISegmenter(nn.Module):
                         batch,
                         candidate_names,
                         candidate_indices,
-                        probability_threshold,
                         crop_batch_size=fine_batch_size,
                         trident_patch_reader=trident_patch_reader,
                         retain_images=retain_images,
@@ -858,7 +835,6 @@ class SelectiveWSISegmenter(nn.Module):
                                 batch,
                                 candidate_names,
                                 candidate_indices,
-                                probability_threshold,
                                 crop_batch_size=fine_batch_size,
                                 trident_patch_reader=trident_patch_reader,
                                 retain_images=retain_images,
@@ -918,13 +894,11 @@ class SelectiveWSISegmenter(nn.Module):
                 "vistapath_official_inference_py_per_patch"
                 if isinstance(self.vistapath, VistaPathOfficialScriptRunner)
                 else "vistapath_batched_official_equivalent"
-                if getattr(self.vistapath, "official_equivalent", False)
-                else "vistapath_model_wrapper"
             ),
             vistapath_checkpoint=str(
                 getattr(self.vistapath, "checkpoint_path", "")
             ),
-            vistapath_probability_threshold=probability_threshold,
+            vistapath_probability_threshold=None,
             routing_mode="fine_segmentation_only",
             general_routing_rule_combination="union",
             max_probability_upper_threshold=None,
@@ -944,10 +918,7 @@ class SelectiveWSISegmenter(nn.Module):
             fine_segmentation_seconds=fine_seconds,
             model_processing_seconds=fine_seconds,
             fine_probability_thresholds=dict(self._fine_probability_thresholds),
-            fine_masks_are_final=(
-                isinstance(self.vistapath, VistaPathOfficialScriptRunner)
-                or bool(getattr(self.vistapath, "official_equivalent", False))
-            ),
+            fine_masks_are_final=True,
         )
 
     def _vistapath_batch(
@@ -956,7 +927,6 @@ class SelectiveWSISegmenter(nn.Module):
         batch: ParentPatchBatch,
         candidate_names: list[list[str]],
         candidate_indices: list[np.ndarray],
-        probability_threshold: float | None,
         *,
         crop_batch_size: int,
         trident_patch_reader: (
@@ -964,7 +934,6 @@ class SelectiveWSISegmenter(nn.Module):
         ) = None,
         retain_images: bool = False,
         output_center_size: int | None = None,
-        use_bounding_box: bool = True,
     ) -> tuple[
         dict[int, np.ndarray],
         dict[int, np.ndarray],
@@ -983,93 +952,15 @@ class SelectiveWSISegmenter(nn.Module):
                 "TRIDENT returned a different number of VISTA-Path patches: "
                 f"{len(images)} versus {len(records)}"
             )
-        if isinstance(self.vistapath, VistaPathOfficialScriptRunner) or getattr(
-            self.vistapath, "official_equivalent", False
-        ):
-            if probability_threshold is not None:
-                raise ValueError(
-                    "The official VISTA-Path inference.py uses adaptive Otsu; "
-                    "a fixed --vistapath-probability-threshold requires "
-                    "--vistapath-execution-mode model-wrapper"
-                )
-            return self._vistapath_official_batch(
-                patch_indices,
-                [image for image in images if image is not None],
-                candidate_names,
-                candidate_indices,
-                crop_batch_size=crop_batch_size,
-                output_center_size=output_center_size,
-                retain_images=retain_images,
-            )
-        prediction_args = {
-            "batch_size": crop_batch_size,
-        }
-        if not use_bounding_box:
-            prediction_args["use_bounding_box"] = False
-        probabilities = self.vistapath.predict_candidates(
+        return self._vistapath_official_batch(
+            patch_indices,
             [image for image in images if image is not None],
-            [candidate_names[index] for index in patch_indices],
-            **prediction_args,
+            candidate_names,
+            candidate_indices,
+            crop_batch_size=crop_batch_size,
+            output_center_size=output_center_size,
+            retain_images=retain_images,
         )
-        masks: dict[int, np.ndarray] = {}
-        if not hasattr(self, "_fine_probability_thresholds"):
-            self._fine_probability_thresholds = {}
-        stored_probabilities: dict[int, np.ndarray] = {}
-        retained_images: dict[int, Image.Image] = {}
-        for patch_index, patch_probabilities, image in zip(
-            patch_indices, probabilities, images
-        ):
-            # Official VISTA-Path transfers foreground probabilities to CPU
-            # NumPy before multiclass postprocessing. Preserve that data flow.
-            patch_probabilities_numpy = (
-                patch_probabilities.detach().cpu().float().numpy()
-            )
-            assert image is not None
-            resized_probabilities_numpy = resize_vistapath_probability_maps(
-                patch_probabilities_numpy,
-                image.size,
-            )
-            output_image = image
-            adaptive_thresholds = (vistapath_otsu_thresholds(resized_probabilities_numpy) if probability_threshold is None else None)
-            if adaptive_thresholds is not None:
-                self._fine_probability_thresholds[patch_index] = adaptive_thresholds
-            # Merge the full context before cropping, like official box inference.
-            exclusive = merge_vistapath_probability_maps(
-                resized_probabilities_numpy,
-                np.asarray(candidate_indices[patch_index], dtype=np.int64),
-                probability_threshold=probability_threshold,
-                background_value=-1,
-                adaptive_thresholds=adaptive_thresholds,
-            )
-            if output_center_size is not None:
-                output_size = int(output_center_size)
-                width, height = image.size
-                if output_size <= 0 or output_size > min(width, height):
-                    raise ValueError(
-                        "VISTA-Path center output size must be positive and fit "
-                        "inside its source crop"
-                    )
-                left = (width - output_size) // 2
-                top = (height - output_size) // 2
-                resized_probabilities_numpy = resized_probabilities_numpy[
-                    :, top : top + output_size, left : left + output_size
-                ]
-                exclusive = exclusive[top : top + output_size, left : left + output_size]
-                output_image = image.crop(
-                    (left, top, left + output_size, top + output_size)
-                )
-            masks[patch_index] = exclusive
-            stored_probability_maps = (
-                resized_probabilities_numpy
-                if output_center_size is not None
-                else patch_probabilities_numpy
-            )
-            stored_probabilities[patch_index] = stored_probability_maps.astype(
-                np.float16
-            )
-            if retain_images:
-                retained_images[patch_index] = output_image
-        return masks, stored_probabilities, retained_images
 
     def _vistapath_official_batch(
         self,

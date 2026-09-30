@@ -156,13 +156,6 @@ def _command_infer(args: argparse.Namespace) -> int:
             args.mask_value_for_areas_excluded_by_tissue_segmenter
         ),
     )
-    if args.vistapath_execution_mode in {"official-script", "batched-official"}:
-        if args.vistapath_probability_threshold is not None:
-            raise ValueError(
-                "Official-equivalent VISTA-Path only provides adaptive Otsu "
-                "thresholding; use --vistapath-execution-mode model-wrapper "
-                "for a fixed threshold"
-            )
     print(f"Inference prompt set: {prompt_set_path}", flush=True)
     print(f"Target classes: {list(target_names(tissues))}", flush=True)
     print(
@@ -363,8 +356,7 @@ def _command_infer(args: argparse.Namespace) -> int:
             "current Swin/Mask2Former architecture "
             f"(execution={args.vistapath_execution_mode}, "
             f"checkpoint={args.vistapath_checkpoint}, "
-            "probability_threshold="
-            f"{args.vistapath_probability_threshold})",
+            "probability_threshold=adaptive_otsu)",
             flush=True,
         )
     pipeline = build_pipeline(
@@ -649,9 +641,6 @@ def _command_infer(args: argparse.Namespace) -> int:
                 fine_mask_output_scale=1,
                 fine_batch_size=effective_vistapath_batch_size,
                 fine_context_size_20x=args.vistapath_source_context_size,
-                vistapath_probability_threshold=(
-                    args.vistapath_probability_threshold
-                ),
                 retain_fine_patch_images=(
                     args.keep_images_and_masks_of_fine_segmented_patches
                 ),
@@ -909,11 +898,7 @@ def _command_infer(args: argparse.Namespace) -> int:
                 else "one_crop_per_official_process"
             ),
             "vistapath_spatial_prompt": (
-                None
-                if args.coarse_segmentation_only
-                else "none"
-                if args.vistapath_execution_mode in {"official-script", "batched-official"}
-                else "centered_box" if args.fine_segmentation_only else "none"
+                None if args.coarse_segmentation_only else "none"
             ),
             "max_number_of_candidate_classes_for_fine_segmentation": (
                 candidate_max_classes
@@ -1386,14 +1371,13 @@ def configure_parser(infer: argparse.ArgumentParser) -> None:
         )
     infer.add_argument(
             "--vistapath-execution-mode",
-            choices=("batched-official", "official-script", "model-wrapper"),
+            choices=("batched-official", "official-script"),
             default="batched-official",
             help=(
                 "By default, batch routed crops through one loaded model while "
                 "reproducing the official inference.py per-crop tissue gate, "
                 "adaptive thresholds, and categorical merge. 'official-script' "
-                "starts the unchanged inference.py separately for every crop; "
-                "'model-wrapper' retains the earlier non-equivalent behavior."
+                "starts the unchanged inference.py separately for every crop."
             ),
         )
     infer.add_argument(
@@ -1407,15 +1391,6 @@ def configure_parser(infer: argparse.ArgumentParser) -> None:
                 "Square 20x source context supplied to VISTA-Path for each routed "
                 "hybrid patch. Defaults to 1024. Use 224 to send exactly the "
                 "selected CONCH patch without surrounding context."
-            ),
-        )
-    infer.add_argument(
-            "--vistapath-probability-threshold",
-            type=_probability,
-            default=None,
-            help=(
-                "Optional fixed foreground threshold. Omit to use the current "
-                "official adaptive Otsu threshold on each full source context."
             ),
         )
     infer.add_argument(
