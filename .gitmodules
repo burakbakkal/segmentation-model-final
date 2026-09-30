@@ -4,3 +4,6 @@
 [submodule "external/VISTA-PATH"]
 	path = external/VISTA-PATH
 	url = https://github.com/zhihuanglab/VISTA-PATH.git
+[submodule "external/OriginalTrident"]
+	path = external/OriginalTrident
+	url = https://github.com/mahmoodlab/trident.git
