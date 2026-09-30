@@ -20,19 +20,14 @@ NEIGHBOR_OFFSETS = {
 
 
 def adjacent_neighbor_indices(
-    coordinates: np.ndarray,
-    patch_size: int = 224,
-    group_ids: Sequence[str] | None = None,
+    grid_coordinates: np.ndarray,
+    group_ids: Sequence[str],
 ) -> list[dict[str, int | None]]:
-    """Find exact neighbors without crossing source-image boundaries."""
-    coordinates = np.asarray(coordinates, dtype=np.int64)
-    grids = coordinates // patch_size
-    if group_ids is None:
-        groups = ["__single_group__"] * len(grids)
-    else:
-        groups = [str(value) for value in group_ids]
-        if len(groups) != len(grids):
-            raise ValueError("group_ids must contain one value per coordinate")
+    """Find exact grid neighbors without crossing source-image boundaries."""
+    grids = np.asarray(grid_coordinates, dtype=np.int64)
+    groups = [str(value) for value in group_ids]
+    if len(groups) != len(grids):
+        raise ValueError("group_ids must contain one value per grid coordinate")
     lookup = {
         (group, int(grid[0]), int(grid[1])): index
         for index, (group, grid) in enumerate(zip(groups, grids))

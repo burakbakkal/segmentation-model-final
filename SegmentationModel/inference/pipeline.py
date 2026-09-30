@@ -325,7 +325,6 @@ class SelectiveWSISegmenter(nn.Module):
             (
                 adjacent_neighbor_indices(
                     batch.grid_coordinates(),
-                    patch_size=1,
                     group_ids=batch.neighbor_group_ids(),
                 )
                 if routing_mode == "rule_based_manual"
