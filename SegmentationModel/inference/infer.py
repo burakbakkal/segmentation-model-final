@@ -638,7 +638,6 @@ def _command_infer(args: argparse.Namespace) -> int:
                 maximum_number_for_fine_segmentation=(
                     maximum_number_for_fine_segmentation
                 ),
-                fine_mask_output_scale=1,
                 fine_batch_size=effective_vistapath_batch_size,
                 fine_context_size_20x=args.vistapath_source_context_size,
                 retain_fine_patch_images=(

@@ -23,7 +23,6 @@ from ..common.models.similarity import (
     target_probabilities_from_cosines,
 )
 from ..common.models.vistapath import (
-    VISTAPATH_FINE_OUTPUT_SIZE_20X,
     VISTAPATH_SOURCE_CROP_SIZE_20X,
     VistaPathFineSegmenter,
 )
@@ -63,13 +62,10 @@ class ParentInferenceResult:
     candidate_names: list[list[str]]
     candidate_indices: list[np.ndarray]
     fine_masks: dict[int, np.ndarray]
-    candidate_probabilities: dict[int, np.ndarray]
     fine_patch_images: dict[int, Image.Image]
     fine_segmentation_status: list[str]
-    fine_mask_output_scale: int
     fine_segmentation_backend: str
     vistapath_checkpoint: str
-    vistapath_probability_threshold: float | None
     routing_mode: str
     general_routing_rule_combination: str
     max_probability_upper_threshold: float | None
@@ -89,7 +85,6 @@ class ParentInferenceResult:
     fine_segmentation_seconds: float
     model_processing_seconds: float
     fine_probability_thresholds: dict[int, np.ndarray] = field(default_factory=dict)
-    fine_masks_are_final: bool = False
     fine_context_size_20x: int | None = None
 
 
@@ -126,7 +121,6 @@ class SelectiveWSISegmenter(nn.Module):
         softmax_probabilities_entropy_maximum_number: int | None = None,
         maximum_percentage_for_fine_segmentation: float | None = None,
         maximum_number_for_fine_segmentation: int | None = None,
-        fine_mask_output_scale: int = 1,
         fine_batch_size: int = 8,
         fine_context_size_20x: int = VISTAPATH_SOURCE_CONTEXT_SIZE,
         retain_fine_patch_images: bool = False,
@@ -234,12 +228,6 @@ class SelectiveWSISegmenter(nn.Module):
                 isinstance(value, bool) or not isinstance(value, int) or value < 0
             ):
                 raise ValueError(f"{name} must be a non-negative integer")
-        if (
-            not isinstance(fine_mask_output_scale, int)
-            or isinstance(fine_mask_output_scale, bool)
-            or fine_mask_output_scale < 1
-        ):
-            raise ValueError("fine_mask_output_scale must be a positive integer")
         if (
             routing_mode == "rule_based_manual"
             and all(
@@ -426,13 +414,10 @@ class SelectiveWSISegmenter(nn.Module):
                 candidate_names=[[] for _ in range(count)],
                 candidate_indices=[np.empty(0, dtype=np.int64) for _ in range(count)],
                 fine_masks={},
-                candidate_probabilities={},
                 fine_patch_images={},
                 fine_segmentation_status=["coarse_only" for _ in range(count)],
-                fine_mask_output_scale=fine_mask_output_scale,
                 fine_segmentation_backend="none",
                 vistapath_checkpoint="",
-                vistapath_probability_threshold=None,
                 routing_mode=routing_mode,
                 general_routing_rule_combination=general_routing_rule_combination,
                 max_probability_upper_threshold=max_probability_upper_threshold,
@@ -530,7 +515,6 @@ class SelectiveWSISegmenter(nn.Module):
         fine_started = time.perf_counter()
 
         fine_masks: dict[int, np.ndarray] = {}
-        candidate_probabilities: dict[int, np.ndarray] = {}
         fine_patch_images: dict[int, Image.Image] = {}
         statuses = ["coarse" for _ in batch.records]
         for patch_index in route.selected_indices:
@@ -565,11 +549,7 @@ class SelectiveWSISegmenter(nn.Module):
                 for start in range(0, len(eligible_for_fine), crop_group_size):
                     indices = eligible_for_fine[start : start + crop_group_size]
                     try:
-                        (
-                            batch_masks,
-                            batch_probabilities,
-                            batch_images,
-                        ) = self._vistapath_batch(
+                        batch_masks, batch_images = self._vistapath_batch(
                             indices,
                             batch,
                             candidate_names,
@@ -580,7 +560,6 @@ class SelectiveWSISegmenter(nn.Module):
                             output_center_size=None,
                         )
                         fine_masks.update(batch_masks)
-                        candidate_probabilities.update(batch_probabilities)
                         fine_patch_images.update(batch_images)
                         for index in indices:
                             statuses[index] = "fine"
@@ -601,7 +580,7 @@ class SelectiveWSISegmenter(nn.Module):
                         for index in indices:
                             # The same open WSI reader is reused during retries.
                             try:
-                                one_masks, one_probabilities, one_images = (
+                                one_masks, one_images = (
                                     self._vistapath_batch(
                                         [index],
                                         batch,
@@ -616,7 +595,6 @@ class SelectiveWSISegmenter(nn.Module):
                                     )
                                 )
                                 fine_masks.update(one_masks)
-                                candidate_probabilities.update(one_probabilities)
                                 fine_patch_images.update(one_images)
                                 statuses[index] = "fine"
                             except Exception as individual_error:
@@ -678,10 +656,8 @@ class SelectiveWSISegmenter(nn.Module):
             candidate_names=candidate_names,
             candidate_indices=candidate_indices,
             fine_masks=fine_masks,
-            candidate_probabilities=candidate_probabilities,
             fine_patch_images=fine_patch_images,
             fine_segmentation_status=statuses,
-            fine_mask_output_scale=1,
             fine_segmentation_backend=(
                 "vistapath_official_inference_py_per_patch"
                 if isinstance(self.vistapath, VistaPathOfficialScriptRunner)
@@ -690,7 +666,6 @@ class SelectiveWSISegmenter(nn.Module):
             vistapath_checkpoint=str(
                 getattr(self.vistapath, "checkpoint_path", "")
             ),
-            vistapath_probability_threshold=None,
             routing_mode=routing_mode,
             general_routing_rule_combination=general_routing_rule_combination,
             max_probability_upper_threshold=max_probability_upper_threshold,
@@ -726,7 +701,6 @@ class SelectiveWSISegmenter(nn.Module):
             fine_segmentation_seconds=fine_seconds,
             model_processing_seconds=model_seconds,
             fine_probability_thresholds=dict(self._fine_probability_thresholds),
-            fine_masks_are_final=True,
             fine_context_size_20x=fine_context_size_20x,
         )
 
@@ -778,7 +752,6 @@ class SelectiveWSISegmenter(nn.Module):
         all_indices = np.arange(count, dtype=np.int64)
         statuses = ["fine_failure_background" for _ in range(count)]
         fine_masks: dict[int, np.ndarray] = {}
-        candidate_probabilities: dict[int, np.ndarray] = {}
         fine_patch_images: dict[int, Image.Image] = {}
 
         device = next(self.vistapath.parameters()).device
@@ -804,7 +777,7 @@ class SelectiveWSISegmenter(nn.Module):
                     map(int, all_indices[start : start + crop_group_size])
                 )
                 try:
-                    masks, probabilities, images = self._vistapath_batch(
+                    masks, images = self._vistapath_batch(
                         indices,
                         batch,
                         candidate_names,
@@ -814,7 +787,6 @@ class SelectiveWSISegmenter(nn.Module):
                         retain_images=retain_images,
                     )
                     fine_masks.update(masks)
-                    candidate_probabilities.update(probabilities)
                     fine_patch_images.update(images)
                     for index in indices:
                         statuses[index] = "fine"
@@ -829,7 +801,7 @@ class SelectiveWSISegmenter(nn.Module):
                     torch.cuda.empty_cache()
                     for index in indices:
                         try:
-                            masks, probabilities, images = self._vistapath_batch(
+                            masks, images = self._vistapath_batch(
                                 [index],
                                 batch,
                                 candidate_names,
@@ -839,7 +811,6 @@ class SelectiveWSISegmenter(nn.Module):
                                 retain_images=retain_images,
                             )
                             fine_masks.update(masks)
-                            candidate_probabilities.update(probabilities)
                             fine_patch_images.update(images)
                             statuses[index] = "fine"
                         except Exception as individual_error:
@@ -885,10 +856,8 @@ class SelectiveWSISegmenter(nn.Module):
             candidate_names=candidate_names,
             candidate_indices=candidate_indices,
             fine_masks=fine_masks,
-            candidate_probabilities=candidate_probabilities,
             fine_patch_images=fine_patch_images,
             fine_segmentation_status=statuses,
-            fine_mask_output_scale=1,
             fine_segmentation_backend=(
                 "vistapath_official_inference_py_per_patch"
                 if isinstance(self.vistapath, VistaPathOfficialScriptRunner)
@@ -897,7 +866,6 @@ class SelectiveWSISegmenter(nn.Module):
             vistapath_checkpoint=str(
                 getattr(self.vistapath, "checkpoint_path", "")
             ),
-            vistapath_probability_threshold=None,
             routing_mode="fine_segmentation_only",
             general_routing_rule_combination="union",
             max_probability_upper_threshold=None,
@@ -917,7 +885,6 @@ class SelectiveWSISegmenter(nn.Module):
             fine_segmentation_seconds=fine_seconds,
             model_processing_seconds=fine_seconds,
             fine_probability_thresholds=dict(self._fine_probability_thresholds),
-            fine_masks_are_final=True,
         )
 
     def _vistapath_batch(
@@ -933,11 +900,7 @@ class SelectiveWSISegmenter(nn.Module):
         ) = None,
         retain_images: bool = False,
         output_center_size: int | None = None,
-    ) -> tuple[
-        dict[int, np.ndarray],
-        dict[int, np.ndarray],
-        dict[int, Image.Image],
-    ]:
+    ) -> tuple[dict[int, np.ndarray], dict[int, Image.Image]]:
         """Segment candidates with pair-bounded official-style batching."""
         assert self.vistapath is not None
         if trident_patch_reader is None:
@@ -971,11 +934,7 @@ class SelectiveWSISegmenter(nn.Module):
         crop_batch_size: int,
         output_center_size: int | None,
         retain_images: bool,
-    ) -> tuple[
-        dict[int, np.ndarray],
-        dict[int, np.ndarray],
-        dict[int, Image.Image],
-    ]:
+    ) -> tuple[dict[int, np.ndarray], dict[int, Image.Image]]:
         """Use official categorical masks and discard float32 maps after merging."""
         assert self.vistapath is not None
         if isinstance(self.vistapath, VistaPathOfficialScriptRunner):
@@ -1024,4 +983,4 @@ class SelectiveWSISegmenter(nn.Module):
             # Release each prediction as soon as its final categorical mask and
             # thresholds have been transferred into pipeline-owned structures.
             predictions[position] = None
-        return masks, {}, retained_images
+        return masks, retained_images

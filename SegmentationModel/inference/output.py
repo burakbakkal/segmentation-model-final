@@ -12,10 +12,7 @@ import numpy as np
 from ..common.config import TissueClass, target_names, tissue_output_values
 from ..common.data.records import ParentPatchBatch
 from ..common.models.attention import SPATIAL_SUMMARY_NAMES
-from ..common.models.vistapath import (
-    VISTAPATH_FINE_OUTPUT_SIZE_20X,
-    VISTAPATH_SOURCE_CROP_SIZE_20X,
-)
+from ..common.models.vistapath import VISTAPATH_FINE_OUTPUT_SIZE_20X
 from .pipeline import ParentInferenceResult
 from .reconstruction import (
     reconstruct_label_map,
@@ -44,8 +41,8 @@ segmentation evidence and result for one WSI.
 In `fine_segmentation_only` mode CONCH is not loaded or executed. Consequently,
 CONCH embeddings/scores/attention, coarse-segmentation and manual-
 routing datasets documented below are intentionally absent. Coordinates,
-target names, all-patch fine selection, VISTA-Path probabilities/masks and
-status datasets remain present.
+target names, all-patch fine selection, final VISTA-Path masks and status
+datasets remain present.
 
 ## Shape notation
 
@@ -53,8 +50,6 @@ status datasets remain present.
 - `C`: number of user-configured target classes.
 - `F`: number of patches successfully fine segmented.
 - `Kmax`: largest number of classes fine segmented for any one of the `F` patches.
-- `Hp, Wp`: stored probability-map size; selective inference retains the full
-  centered 1024 x 1024 VISTA-Path context.
 - `Hm, Wm`: stored multiclass-mask size, normally 1024 x 1024 in hybrid mode.
 
 ## Coordinates and CONCH evidence
@@ -102,10 +97,9 @@ status datasets remain present.
 |---|---:|---|
 | `indices_of_fine_segmented_patches` | `[F]` | Patch-row index corresponding to each row of the compact fine arrays. |
 | `number_of_fine_segmented_classes_per_patch` | `[F]` | Number of class masks produced for each fine-segmented patch. |
-| `fine_segmentation_adaptive_thresholds_per_class` | `[F, Kmax]` | Full-source-context Otsu thresholds; padding or fixed-threshold mode uses NaN. |
+| `fine_segmentation_adaptive_thresholds_per_class` | `[F, Kmax]` | Full-source-context Otsu thresholds; unused padding entries are NaN. |
 | `names_of_fine_segmented_classes_per_patch` | `[N]` | JSON-encoded ordered class-name list attempted for every patch. |
-| `fine_segmentation_masks_as_pixel_probabilities_per_class` (legacy wrapper only) | `[F, Kmax, Hp, Wp]` | Optional per-class probabilities needed by the legacy wrapper's 40x probability-resampling path. Official-equivalent inference discards float32 maps after making each categorical mask and does not save this dataset. |
-| `final_fine_segmentation_masks_as_multi_class_labels` | `[F, Hm, Wm]` | Final mutually exclusive integer output-mask labels after official VISTA-Path probability resizing and area-overwrite merging, including the configured mode-specific empty-pixel fallback. |
+| `final_fine_segmentation_masks_as_multi_class_labels` | `[F, Hm, Wm]` | Final mutually exclusive integer output-mask labels after official VISTA-Path probability resizing and area-overwrite merging, with subthreshold pixels assigned the configured background label. |
 | `fine_segmentation_status` | `[N]` | Compact status code: 0 coarse-only, 1 coarse, 2 no eligible candidate, 3 fine failure/coarse fallback, 4 fine success, 5 fine-only failure/background fallback. |
 
 ## HDF5 attributes
@@ -116,8 +110,7 @@ fine-segmentation backend/checkpoint/threshold, fine-mask resolutions,
 visualization downsample, requested TIFF outputs, and the status-code mapping.
 JSON-valued attributes and datasets are explicitly named with their encoding
 where applicable. The prompt set defines the output-mask value reserved for
-background outside tissue retained by the segmenter. The
-The `vistapath_subthreshold_output_value` attribute records the configured
+background outside tissue retained by the segmenter. The `vistapath_subthreshold_output_value` attribute records the configured
 background label retained where no VISTA-Path class passes its threshold.
 """
 
@@ -331,22 +324,6 @@ def save_parent_inference(
         ),
         default=0,
     )
-    probabilities_saved = bool(result.candidate_probabilities)
-    if fine_indices.size and not getattr(result, "fine_masks_are_final", False) and not probabilities_saved:
-        raise ValueError("Non-final fine masks require candidate probability maps")
-    if probabilities_saved and any(
-        int(patch_index) not in result.candidate_probabilities
-        for patch_index in fine_indices
-    ):
-        raise ValueError("Candidate probability maps are missing for fine-segmented patches")
-    candidate_height, candidate_width = next(
-        (
-            tuple(result.candidate_probabilities[int(patch_index)].shape[-2:])
-            for patch_index in fine_indices
-            if probabilities_saved
-        ),
-        (0, 0),
-    )
     final_height, final_width = next(
         (
             tuple(result.fine_masks[int(patch_index)].shape[-2:])
@@ -354,33 +331,20 @@ def save_parent_inference(
         ),
         (224, 224),
     )
-    candidate_probabilities = (
-        np.zeros(
-            (len(fine_indices), maximum_candidates, candidate_height, candidate_width),
-            dtype=np.float16,
-        )
-        if probabilities_saved
-        else None
-    )
     final_masks = np.full(
         (len(fine_indices), final_height, final_width),
         background_output_value,
         dtype=np.int16,
     )
     fine_output_masks: dict[int, np.ndarray] = {}
-    fine_candidate_output_values: dict[int, np.ndarray] = {}
     candidate_counts = np.zeros(len(fine_indices), dtype=np.int32)
     candidate_thresholds = np.full((len(fine_indices), maximum_candidates), np.nan, dtype=np.float32)
-    threshold_by_patch = getattr(result, "fine_probability_thresholds", {})
+    threshold_by_patch = result.fine_probability_thresholds
     for row, patch_index in enumerate(fine_indices):
         count = len(result.candidate_indices[patch_index])
         candidate_counts[row] = count
         if patch_index in threshold_by_patch:
             candidate_thresholds[row, :count] = threshold_by_patch[patch_index]
-        if candidate_probabilities is not None:
-            candidate_probabilities[row, :count] = (
-                result.candidate_probabilities[patch_index]
-            )
         internal_mask = np.asarray(result.fine_masks[patch_index], dtype=np.int16)
         valid = internal_mask >= 0
         # Official VISTA-Path leaves subthreshold pixels as background.
@@ -390,10 +354,6 @@ def save_parent_inference(
         output_mask[valid] = output_values[internal_mask[valid]]
         final_masks[row] = output_mask
         fine_output_masks[int(patch_index)] = output_mask
-        candidate_output_values = output_values[
-            np.asarray(result.candidate_indices[patch_index], dtype=np.int64)
-        ]
-        fine_candidate_output_values[int(patch_index)] = candidate_output_values
 
     for patch_index, patch_image in result.fine_patch_images.items():
         record = batch.records[patch_index]
@@ -457,10 +417,6 @@ def save_parent_inference(
             result.fine_segmentation_status
         ),
     }
-    if candidate_probabilities is not None:
-        arrays["fine_segmentation_masks_as_pixel_probabilities_per_class"] = (
-            candidate_probabilities
-        )
     if not fine_only:
         arrays.update(
             {
@@ -586,24 +542,11 @@ def save_parent_inference(
             "coarse_spatial_score_source": (
                 "none" if fine_only else "target_classes_cosine_similarities"
             ),
-            "fine_mask_output_scale": int(result.fine_mask_output_scale),
             "fine_context_size_20x": fine_context_size_20x,
             "fine_segmentation_backend": result.fine_segmentation_backend,
-            "fine_masks_are_final": bool(
-                getattr(result, "fine_masks_are_final", False)
-            ),
+            "fine_masks_are_final": True,
             "vistapath_checkpoint": result.vistapath_checkpoint,
-            "vistapath_probability_threshold": (
-                float(result.vistapath_probability_threshold)
-                if result.vistapath_probability_threshold is not None
-                else "adaptive_otsu_full_source_context"
-            ),
-            "fine_segmentation_masks_as_pixel_probabilities_per_class_resolution": (
-                f"{candidate_height}x{candidate_width}"
-                if probabilities_saved
-                else "not_saved"
-            ),
-            "fine_probabilities_saved": probabilities_saved,
+            "vistapath_probability_threshold": "adaptive_otsu_full_source_context",
             "final_fine_segmentation_masks_as_multi_class_labels_resolution": (
                 f"{final_height}x{final_width}"
             ),
@@ -785,11 +728,6 @@ def save_parent_inference(
             else None
         )
         if mask_output_format == "png":
-            if not bool(getattr(result, "fine_masks_are_final", False)) and fine_output_masks:
-                raise ValueError(
-                    "The full-RAM PNG backend requires final categorical "
-                    "VISTA-Path masks; use the current batched-official backend"
-                )
             write_full_ram_label_png(
                 output_root
                 / f"png_masks_{magnification}"
@@ -827,17 +765,7 @@ def save_parent_inference(
                 parent_height_20x=parent_height_20x,
                 magnification=magnification,
                 value_to_class=value_to_class,
-                fine_probability_maps=(
-                    None
-                    if getattr(result, "fine_masks_are_final", False)
-                    else result.candidate_probabilities
-                ),
-                fine_masks_are_final=bool(
-                    getattr(result, "fine_masks_are_final", False)
-                ),
-                fine_candidate_output_values=fine_candidate_output_values,
-                fine_probability_threshold=result.vistapath_probability_threshold,
-                fine_probability_thresholds_per_patch=threshold_by_patch,
+                fine_masks_are_final=True,
                 fine_context_size_20x=fine_context_size_20x,
                 coordinates_40x=exact_coordinates_40x,
                 patch_extents_40x=exact_patch_extents_40x,
