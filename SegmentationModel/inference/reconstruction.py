@@ -11,11 +11,6 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, PngImagePlugin
 
 from ..common.config import TissueClass, tissue_output_values
-from ..common.models.vistapath import (
-    merge_vistapath_probability_maps,
-    resize_vistapath_probability_maps,
-)
-
 
 def reconstruct_label_map(
     coordinates: np.ndarray,
@@ -820,10 +815,6 @@ def write_tiled_label_tiff(
     parent_height_20x: int,
     magnification: str,
     value_to_class: Mapping[int, str] | None = None,
-    fine_probability_maps: Mapping[int, np.ndarray] | None = None,
-    fine_masks_are_final: bool = False,
-    fine_candidate_output_values: Mapping[int, np.ndarray] | None = None,
-    fine_probability_threshold: float | None = None,
     fine_context_size_20x: int | None = None,
     coordinates_40x: np.ndarray | None = None,
     patch_extents_40x: np.ndarray | None = None,
@@ -840,9 +831,8 @@ def write_tiled_label_tiff(
     The inference grid is defined at 20x. A 40x output normally doubles that
     grid, but callers may supply exact native level-0 coordinates, extents and
     dimensions. Exact values avoid one-pixel errors when an odd-sized native
-    WSI was downsampled to 20x. Following VISTA-Path, continuous per-class fine
-    probabilities are resized bilinearly before thresholding and mutually
-    exclusive class selection at the requested output size.
+    WSI was downsampled to 20x. Final categorical VISTA-Path masks are
+    resized with nearest-neighbor interpolation at the requested output size.
     """
     try:
         import tifffile
@@ -854,11 +844,6 @@ def write_tiled_label_tiff(
         raise ValueError("magnification must be '20x' or '40x'")
     if tile_size < 16 or tile_size % 16:
         raise ValueError("tile_size must be a positive multiple of 16")
-    if (
-        fine_probability_threshold is not None
-        and not 0 <= fine_probability_threshold <= 1
-    ):
-        raise ValueError("fine_probability_threshold must be between zero and one")
     if not 0 <= int(background_output_value) <= 255:
         raise ValueError("background_output_value must be between 0 and 255")
     background_output_value = int(background_output_value)
@@ -921,9 +906,6 @@ def write_tiled_label_tiff(
         if not np.all(np.isfinite(class_scores)):
             raise ValueError("coarse_class_scores must contain only finite values")
     fine_output_masks = fine_output_masks or {}
-    categorical_fine_masks = bool(fine_masks_are_final)
-    fine_probability_maps = fine_probability_maps or {}
-    fine_candidate_output_values = fine_candidate_output_values or {}
     scaled_fine: dict[int, np.ndarray] = {}
     fine_bounds: dict[int, tuple[int, int, int, int]] = {}
     for patch_index, mask in fine_output_masks.items():
@@ -947,54 +929,18 @@ def write_tiled_label_tiff(
             target_width,
             target_height,
         )
-        if magnification == "40x" and not categorical_fine_masks:
-            if patch_index not in fine_probability_maps:
-                raise ValueError(
-                    f"40x fine patch {patch_index} is missing VISTA-Path probabilities"
-                )
-            if patch_index not in fine_candidate_output_values:
-                raise ValueError(
-                    f"40x fine patch {patch_index} is missing candidate output values"
-                )
-            probabilities = np.asarray(
-                fine_probability_maps[patch_index], dtype=np.float32
+        source = np.asarray(mask, dtype=np.int16)
+        if source.ndim != 2 or not source.size:
+            raise ValueError(
+                f"Fine mask {patch_index} has invalid shape {source.shape}"
             )
-            candidate_values = np.asarray(
-                fine_candidate_output_values[patch_index], dtype=np.uint8
-            )
-            if probabilities.ndim != 3 or not probabilities.shape[0]:
-                raise ValueError(
-                    f"Fine probabilities {patch_index} have invalid shape "
-                    f"{probabilities.shape}"
-                )
-            if candidate_values.shape != (probabilities.shape[0],):
-                raise ValueError(
-                    f"Fine candidate values {patch_index} do not align with "
-                    "the probability channels"
-                )
-            resized_probabilities = resize_vistapath_probability_maps(
-                probabilities,
+        scaled_fine[patch_index] = np.asarray(
+            Image.fromarray(source.astype(np.int32), mode="I").resize(
                 (target_width, target_height),
-            )
-            scaled_fine[patch_index] = merge_vistapath_probability_maps(
-                resized_probabilities,
-                candidate_values,
-                fine_probability_threshold,
-                background_value=background_output_value,
-            ).astype(np.uint8)
-        else:
-            source = np.asarray(mask, dtype=np.int16)
-            if source.ndim != 2 or not source.size:
-                raise ValueError(
-                    f"Fine mask {patch_index} has invalid shape {source.shape}"
-                )
-            scaled_fine[patch_index] = np.asarray(
-                Image.fromarray(source.astype(np.int32), mode="I").resize(
-                    (target_width, target_height),
-                    resample=Image.Resampling.NEAREST,
-                ),
-                dtype=np.uint8,
-            )
+                resample=Image.Resampling.NEAREST,
+            ),
+            dtype=np.uint8,
+        )
 
     tile_columns = ceil(width / tile_size)
     tile_rows = ceil(height / tile_size)
@@ -1126,22 +1072,9 @@ def write_tiled_label_tiff(
                 else "legacy stored patch order"
             ),
             "fine_mask_resampling": (
-                "bilinear per-class probabilities before threshold and class "
-                "merge by the official VISTA-Path area-overwrite rule"
-                if not categorical_fine_masks and magnification == "40x"
-                else (
-                    "nearest-neighbor categorical mask from official inference.py"
-                    if categorical_fine_masks and fine_output_masks
-                    else "native categorical labels"
-                )
-            ),
-            "fine_probability_threshold": (
-                float(fine_probability_threshold)
-                if fine_probability_threshold is not None
-                else None
-            ),
-            "fine_probability_threshold_mode": (
-                "fixed" if fine_probability_threshold is not None else "adaptive_otsu"
+                "nearest-neighbor categorical mask from official inference.py"
+                if fine_output_masks
+                else "native categorical labels"
             ),
             "fine_context_size_20x": (
                 int(fine_context_size_20x)

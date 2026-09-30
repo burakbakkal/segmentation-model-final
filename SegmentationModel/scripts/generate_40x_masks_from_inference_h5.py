@@ -2,10 +2,10 @@
 """Generate exact native-geometry 40x masks from saved inference HDF5 files.
 
 This is an output-only post-processing utility. It does not rerun TRIDENT,
-CONCH, routing, or VISTA-Path. Continuous VISTA-Path class probabilities are
-loaded from each final per-WSI HDF5, bilinearly resized to the 40x context, and
-combined with coarse labels using the pipeline's deterministic last-crop-wins
-policy.
+CONCH, routing, or VISTA-Path. Final categorical VISTA-Path masks are
+loaded from each per-WSI HDF5, resized to the 40x context with nearest-neighbor
+interpolation, and combined with coarse labels using the pipeline's
+deterministic last-crop-wins policy.
 """
 
 from __future__ import annotations
@@ -88,12 +88,6 @@ def _generate_one(
             ).items()
         }
         background_value = int(handle.attrs["background_output_value"])
-        threshold_attribute = handle.attrs["vistapath_probability_threshold"]
-        try:
-            probability_threshold = float(threshold_attribute)
-        except (TypeError, ValueError):
-            probability_threshold = None
-        fine_masks_are_final = bool(handle.attrs.get("fine_masks_are_final", False))
         fine_context_size_20x = int(
             handle.attrs.get("fine_context_size_20x", fine_context_size_20x)
         )
@@ -105,25 +99,10 @@ def _generate_one(
         fine_indices = np.asarray(
             handle["indices_of_fine_segmented_patches"], dtype=np.int64
         )
-        fine_counts = np.asarray(
-            handle["number_of_fine_segmented_classes_per_patch"],
-            dtype=np.int64,
-        )
-        stored_probabilities = (
-            np.asarray(
-                handle["fine_segmentation_masks_as_pixel_probabilities_per_class"],
-                dtype=np.float32,
-            )
-            if "fine_segmentation_masks_as_pixel_probabilities_per_class" in handle
-            else None
-        )
         stored_masks = np.asarray(
             handle["final_fine_segmentation_masks_as_multi_class_labels"],
             dtype=np.int16,
         )
-        names_per_patch = handle[
-            "names_of_fine_segmented_classes_per_patch"
-        ][:]
 
     native_width, native_height, native_mpp = _native_wsi_geometry(source_wsi)
     if _valid_existing_tiff(output_path, native_width, native_height):
@@ -139,40 +118,13 @@ def _generate_one(
         raise ValueError(f"20x coordinates do not align in {h5_path}")
     if coordinates_40x.shape != (patch_count, 2):
         raise ValueError(f"40x coordinates do not align in {h5_path}")
-    if len(fine_indices) != len(fine_counts):
-        raise ValueError(f"Fine indices and counts do not align in {h5_path}")
-    if stored_probabilities is None and len(fine_indices) and not fine_masks_are_final:
-        raise ValueError(f"Non-final fine masks require probabilities in {h5_path}")
-    if stored_probabilities is not None and stored_probabilities.shape[0] != len(fine_indices):
-        raise ValueError(f"Fine probabilities do not align in {h5_path}")
     if stored_masks.shape[0] != len(fine_indices):
         raise ValueError(f"Fine masks do not align in {h5_path}")
 
-    fine_masks: dict[int, np.ndarray] = {}
-    fine_probabilities: dict[int, np.ndarray] = {}
-    fine_candidate_values: dict[int, np.ndarray] = {}
-    for row, patch_index_value in enumerate(fine_indices):
-        patch_index = int(patch_index_value)
-        count = int(fine_counts[row])
-        names = json.loads(_text(names_per_patch[patch_index]))
-        if len(names) != count:
-            raise ValueError(
-                f"Fine class count/name mismatch for patch {patch_index} in "
-                f"{h5_path}"
-            )
-        class_to_value = {name: value for value, name in value_to_class.items()}
-        try:
-            candidate_values = np.asarray(
-                [class_to_value[str(name)] for name in names], dtype=np.uint8
-            )
-        except KeyError as error:
-            raise ValueError(
-                f"Unknown fine class {error.args[0]!r} in {h5_path}"
-            ) from error
-        fine_masks[patch_index] = stored_masks[row]
-        if stored_probabilities is not None:
-            fine_probabilities[patch_index] = stored_probabilities[row, :count]
-        fine_candidate_values[patch_index] = candidate_values
+    fine_masks = {
+        int(patch_index): stored_masks[row]
+        for row, patch_index in enumerate(fine_indices)
+    }
 
     extents_20x = np.full((patch_count, 2), patch_size_20x, dtype=np.int64)
     extents_40x = np.full((patch_count, 2), patch_size_20x * 2, dtype=np.int64)
@@ -186,10 +138,6 @@ def _generate_one(
         parent_height_20x=(native_height + 1) // 2,
         magnification="40x",
         value_to_class=value_to_class,
-        fine_probability_maps=fine_probabilities if stored_probabilities is not None else None,
-        fine_masks_are_final=fine_masks_are_final,
-        fine_candidate_output_values=fine_candidate_values,
-        fine_probability_threshold=probability_threshold,
         fine_context_size_20x=fine_context_size_20x,
         coordinates_40x=coordinates_40x,
         patch_extents_40x=extents_40x,

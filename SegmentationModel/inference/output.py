@@ -544,7 +544,6 @@ def save_parent_inference(
             ),
             "fine_context_size_20x": fine_context_size_20x,
             "fine_segmentation_backend": result.fine_segmentation_backend,
-            "fine_masks_are_final": True,
             "vistapath_checkpoint": result.vistapath_checkpoint,
             "vistapath_probability_threshold": "adaptive_otsu_full_source_context",
             "final_fine_segmentation_masks_as_multi_class_labels_resolution": (
@@ -765,7 +764,6 @@ def save_parent_inference(
                 parent_height_20x=parent_height_20x,
                 magnification=magnification,
                 value_to_class=value_to_class,
-                fine_masks_are_final=True,
                 fine_context_size_20x=fine_context_size_20x,
                 coordinates_40x=exact_coordinates_40x,
                 patch_extents_40x=exact_patch_extents_40x,
