@@ -1,0 +1,6 @@
+[submodule "external/CONCH"]
+	path = external/CONCH
+	url = https://github.com/mahmoodlab/CONCH.git
+[submodule "external/VISTA-PATH"]
+	path = external/VISTA-PATH
+	url = https://github.com/zhihuanglab/VISTA-PATH.git

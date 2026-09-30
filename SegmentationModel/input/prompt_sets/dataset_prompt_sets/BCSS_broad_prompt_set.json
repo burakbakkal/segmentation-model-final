@@ -1,0 +1,72 @@
+{
+  "classnames": {
+    "tumor": {
+      "aliases": [
+        "tumor"
+      ]
+    },
+    "stroma": {
+      "aliases": [
+        "stroma"
+      ]
+    },
+    "inflammatory infiltration": {
+      "aliases": [
+        "inflammatory infiltration"
+      ]
+    },
+    "necrosis": {
+      "aliases": [
+        "necrosis"
+      ]
+    },
+    "other": {
+      "aliases": [
+        "other"
+      ]
+    }
+  },
+  "templates": [
+    "CLASSNAME.",
+    "a photomicrograph showing CLASSNAME.",
+    "a photomicrograph of CLASSNAME.",
+    "an image of CLASSNAME.",
+    "an image showing CLASSNAME.",
+    "an example of CLASSNAME.",
+    "CLASSNAME is shown.",
+    "this is CLASSNAME.",
+    "there is CLASSNAME.",
+    "a histopathological image showing CLASSNAME.",
+    "a histopathological image of CLASSNAME.",
+    "a histopathological photograph of CLASSNAME.",
+    "a histopathological photograph showing CLASSNAME.",
+    "shows CLASSNAME.",
+    "presence of CLASSNAME.",
+    "CLASSNAME is present.",
+    "an H&E stained image of CLASSNAME.",
+    "an H&E stained image showing CLASSNAME.",
+    "an H&E image showing CLASSNAME.",
+    "an H&E image of CLASSNAME.",
+    "CLASSNAME, H&E stain.",
+    "CLASSNAME, H&E."
+  ],
+  "output_mask": {
+    "value_to_class": {
+      "0": "background",
+      "1": "tumor",
+      "2": "stroma",
+      "3": "inflammatory infiltration",
+      "4": "necrosis",
+      "5": "other"
+    }
+  },
+  "visualization": {
+    "class_colors_rgb": {
+      "tumor": [217, 30, 30],
+      "stroma": [250, 194, 99],
+      "inflammatory infiltration": [90, 186, 125],
+      "necrosis": [128, 0, 128],
+      "other": [128, 128, 128]
+    }
+  }
+}

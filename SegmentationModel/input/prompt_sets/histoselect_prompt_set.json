@@ -1,0 +1,76 @@
+{
+  "classnames": {
+    "malignant tissue": {"aliases": ["malignant tissue"]},
+    "benign tissue": {"aliases": ["benign tissue"]},
+    "stroma": {"aliases": ["stroma"]},
+    "lymphocytes": {"aliases": ["lymphocytes"]},
+    "necrosis": {"aliases": ["necrosis"]},
+    "adipose tissue": {"aliases": ["adipose tissue"]},
+    "tissue artifact": {"aliases": ["tissue artifact"]},
+    "blood vessel": {"aliases": ["blood vessel"]},
+    "extracellular mucin": {"aliases": ["extracellular mucin"]},
+    "nerve": {"aliases": ["nerve"]},
+    "hemorrhage": {"aliases": ["hemorrhage"]},
+    "smooth muscle": {"aliases": ["smooth muscle"]},
+    "plasma cells": {"aliases": ["plasma cells"]}
+  },
+  "templates": [
+    "CLASSNAME.",
+    "a photomicrograph showing CLASSNAME.",
+    "a photomicrograph of CLASSNAME.",
+    "an image of CLASSNAME.",
+    "an image showing CLASSNAME.",
+    "an example of CLASSNAME.",
+    "CLASSNAME is shown.",
+    "this is CLASSNAME.",
+    "there is CLASSNAME.",
+    "a histopathological image showing CLASSNAME.",
+    "a histopathological image of CLASSNAME.",
+    "a histopathological photograph of CLASSNAME.",
+    "a histopathological photograph showing CLASSNAME.",
+    "shows CLASSNAME.",
+    "presence of CLASSNAME.",
+    "CLASSNAME is present.",
+    "an H&E stained image of CLASSNAME.",
+    "an H&E stained image showing CLASSNAME.",
+    "an H&E image showing CLASSNAME.",
+    "an H&E image of CLASSNAME.",
+    "CLASSNAME, H&E stain.",
+    "CLASSNAME, H&E."
+  ],
+  "output_mask": {
+    "value_to_class": {
+      "0": "background",
+      "1": "malignant tissue",
+      "2": "benign tissue",
+      "3": "stroma",
+      "4": "lymphocytes",
+      "5": "necrosis",
+      "6": "adipose tissue",
+      "7": "tissue artifact",
+      "8": "blood vessel",
+      "9": "extracellular mucin",
+      "10": "nerve",
+      "11": "hemorrhage",
+      "12": "smooth muscle",
+      "13": "plasma cells"
+    }
+  },
+  "visualization": {
+    "class_colors_rgb": {
+      "malignant tissue": [217, 30, 30],
+      "benign tissue": [60, 133, 194],
+      "stroma": [250, 194, 99],
+      "lymphocytes": [90, 186, 125],
+      "necrosis": [128, 0, 128],
+      "adipose tissue": [245, 237, 203],
+      "tissue artifact": [128, 128, 128],
+      "blood vessel": [255, 182, 193],
+      "extracellular mucin": [0, 255, 255],
+      "nerve": [75, 0, 130],
+      "hemorrhage": [165, 42, 42],
+      "smooth muscle": [210, 105, 30],
+      "plasma cells": [255, 20, 147]
+    }
+  }
+}
