@@ -16,29 +16,17 @@ from .attention import ATTENTION_CELLS, ATTENTION_SIDE
 
 # CHANGE for SEG Pipeline: read a direct CONCH prompt set without a required "0" key.
 def _load_conch_prompt_set(prompt_path: str | Path) -> dict:
-    """Load direct classnames/templates, accepting any single legacy wrapper."""
+    """Load and normalize one direct aliases-based CONCH prompt set."""
     path = Path(prompt_path)
     with path.open("r", encoding="utf-8") as handle:
         payload = json.load(handle)
     if not isinstance(payload, dict):
         raise ValueError(f"Prompt configuration {path} must contain a JSON object")
-    if "classnames" in payload and "templates" in payload:
-        prompt_set = payload
-    elif len(payload) == 1:
-        wrapper_name, wrapped = next(iter(payload.items()))
-        if not isinstance(wrapped, dict) or not {
-            "classnames",
-            "templates",
-        }.issubset(wrapped):
-            raise ValueError(
-                f"Prompt configuration {path} has invalid prompt set {wrapper_name!r}; "
-                "expected classnames and templates"
-            )
-        prompt_set = wrapped
-    else:
+    if not {"classnames", "templates"}.issubset(payload):
         raise ValueError(
             f"Prompt configuration {path} must directly contain classnames and templates"
         )
+    prompt_set = payload
     classnames = prompt_set["classnames"]
     if not isinstance(classnames, dict) or not classnames:
         raise ValueError(f"Prompt configuration {path} has no classnames")
@@ -48,15 +36,11 @@ def _load_conch_prompt_set(prompt_path: str | Path) -> dict:
     # Normalize the required ``aliases`` field to CONCH's list representation.
     normalized_classnames = {}
     for canonical_name, class_entry in classnames.items():
-        if isinstance(class_entry, dict):
-            if "aliases" not in class_entry:
-                raise ValueError(
-                    f"Prompt class {canonical_name!r} in {path} must contain "
-                    "aliases"
-                )
-            aliases = class_entry["aliases"]
-        else:
-            aliases = class_entry
+        if not isinstance(class_entry, dict) or "aliases" not in class_entry:
+            raise ValueError(
+                f"Prompt class {canonical_name!r} in {path} must contain aliases"
+            )
+        aliases = class_entry["aliases"]
         if not isinstance(aliases, list) or not aliases or not all(
             isinstance(alias, str) and alias.strip() for alias in aliases
         ):
@@ -67,11 +51,6 @@ def _load_conch_prompt_set(prompt_path: str | Path) -> dict:
         normalized_classnames[canonical_name] = [alias.strip() for alias in aliases]
 
     return {**prompt_set, "classnames": normalized_classnames}
-
-
-def prompt_config_class_names(prompt_path: str | Path) -> tuple[str, ...]:
-    """Return dataset-native prompt names in their declared JSON order."""
-    return tuple(str(name) for name in _load_conch_prompt_set(prompt_path)["classnames"])
 
 
 def _support_conch_legacy_tokenizer_api(tokenizer):
@@ -87,47 +66,6 @@ def _support_conch_legacy_tokenizer_api(tokenizer):
     except AttributeError:
         tokenizer.batch_encode_plus = tokenizer.__call__
     return tokenizer
-
-
-def normalized_score_entropy(scores: torch.Tensor) -> torch.Tensor:
-    """Normalized entropy of softmax-transformed cosine scores."""
-    if scores.shape[-1] == 1:
-        return torch.zeros(scores.shape[:-1], device=scores.device, dtype=scores.dtype)
-    probabilities = scores.softmax(dim=-1)
-    entropy = -(probabilities * probabilities.clamp_min(1e-12).log()).sum(dim=-1)
-    return entropy / torch.log(torch.tensor(scores.shape[-1], device=scores.device, dtype=scores.dtype))
-
-
-def top1_margin(scores: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return top-1 score, top-1 minus top-2 margin, and top-1 index."""
-    if scores.shape[-1] == 0:
-        raise ValueError("At least one class score is required")
-    top1 = scores.max(dim=-1)
-    if scores.shape[-1] == 1:
-        return top1.values, torch.zeros_like(top1.values), top1.indices
-    values = scores.topk(k=2, dim=-1).values
-    return values[..., 0], values[..., 0] - values[..., 1], top1.indices
-
-
-def thresholded_coarse_indices(
-    target_cosines: torch.Tensor,
-    target_min_cosine: float = 0.20,
-    other_index: int = -1,
-) -> torch.Tensor:
-    """Assign target argmax, or ``other_index`` when every score is too low.
-
-    A real target must have cosine greater than or equal to
-    ``target_min_cosine``. The fallback is deliberately not represented by a
-    text embedding because ``other`` has no single visual meaning.
-    """
-    if target_cosines.ndim < 1 or target_cosines.shape[-1] < 1:
-        raise ValueError("At least one target cosine is required")
-    maximum, indices = target_cosines.max(dim=-1)
-    return torch.where(
-        maximum >= target_min_cosine,
-        indices,
-        torch.full_like(indices, other_index),
-    )
 
 
 def target_probabilities_from_cosines(
@@ -194,16 +132,6 @@ class FrozenConchService(nn.Module):
             tokenizer=_support_conch_legacy_tokenizer_api(get_tokenizer()),
             preprocess=preprocess,
         ).to(device)
-
-    @torch.inference_mode()
-    def encode_images(self, images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Encode preprocessed images once and return normal/projected features."""
-        normal = self.model.encode_image(
-            images,
-            proj_contrast=False,
-            normalize=False,
-        )
-        return normal, self.project_visual(normal)
 
     @torch.inference_mode()
     def encode_images_with_attention(
