@@ -48,7 +48,6 @@ TRIDENT_PATCH_ENCODER = "conch_v1"
 DEFAULT_HEST_CONFIDENCE_THRESHOLD = 0.4
 DEFAULT_TRIDENT_TISSUE_SEGMENTER = "hest"
 RAW_INFERENCE_DATASET_NAME = "RawWSI"
-TRIDENT_CONFIGURATION_DIRECTORY = "20x_224px_0px_overlap"
 
 
 def trident_configuration_directory(
@@ -75,9 +74,6 @@ class TridentInferenceTilingContract:
     overlap_pixels: int = TRIDENT_OVERLAP_PIXELS
     patch_encoder: str = TRIDENT_PATCH_ENCODER
     tissue_segmenter: str = DEFAULT_TRIDENT_TISSUE_SEGMENTER
-
-
-TRIDENT_INFERENCE_CONTRACT = TridentInferenceTilingContract()
 
 
 def validate_hest_confidence_threshold(value: float) -> float:
@@ -970,12 +966,6 @@ def open_trident_patch_reader(
         yield read
 
 
-def load_trident_patch(record: PatchRecord) -> Image.Image:
-    """Compatibility wrapper that rereads one raw patch through TRIDENT."""
-    with open_trident_patch_reader(record) as read:
-        return read([record])[0]
-
-
 def discover_raw_wsis(
     wsi_dir: str | Path,
     *,
@@ -1008,11 +998,3 @@ def discover_raw_wsis(
         scope = "recursively" if search_nested else "at the top level"
         raise FileNotFoundError(f"No valid WSIs found {scope} below {root}")
     return paths
-
-
-def iter_raw_wsi_batches(
-    paths: list[Path], **prepare_kwargs
-) -> Iterator[ParentPatchBatch]:
-    """Prepare raw WSIs one at a time to keep host/GPU memory bounded."""
-    for path in paths:
-        yield prepare_raw_wsi(path, **prepare_kwargs)
