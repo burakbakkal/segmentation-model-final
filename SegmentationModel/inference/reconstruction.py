@@ -30,7 +30,6 @@ def reconstruct_label_map(
     coarse_class_output_values: np.ndarray | None = None,
     downsample: float = 1,
     fine_context_size: int | None = None,
-    fine_segmentation_empty_area_use_coarse_label: bool = False,
 ) -> np.ndarray:
     """Paint coarse labels, then overlay fine crops in stored patch order.
 
@@ -41,12 +40,8 @@ def reconstruct_label_map(
     tiles are averaged per class, and the highest averaged score wins. This is
     CONCH's published overlap-merging procedure. Without scores, coarse patch
     overlaps retain the legacy nearest-center ownership rule. Fine crops are a
-    separate overlay:
-    each is centered on its routed patch and a later stored patch overwrites
-    every earlier fine prediction in their intersection. When coarse fallback
-    is enabled for a legacy sentinel mask, negative fine-mask pixels restore a
-    coarse prediction. Current hybrid masks resolve empty pixels to the routed
-    patch's raw CONCH label before this function is called.
+    separate overlay: each is centered on its routed patch and a later stored
+    patch overwrites every earlier fine prediction in their intersection.
     """
     coordinates = np.asarray(coordinates, dtype=np.int64)
     coarse = np.asarray(coarse_class_indices, dtype=np.int32)
@@ -197,12 +192,7 @@ def reconstruct_label_map(
         )
         mapped_patch = patch[np.ix_(source_rows, source_columns)]
         label_region = label_map[top:bottom, left:right]
-        if fine_segmentation_empty_area_use_coarse_label:
-            label_region[:] = int(coarse[index])
-            valid = mapped_patch >= 0
-            label_region[valid] = mapped_patch[valid]
-        else:
-            label_region[:] = mapped_patch
+        label_region[:] = mapped_patch
     return label_map
 
 
@@ -846,11 +836,6 @@ def write_tiled_label_tiff(
     output_mpp: float | None = None,
     tile_size: int = 512,
     background_output_value: int = 0,
-    fine_segmentation_empty_area_label: int | None = None,
-    fine_segmentation_empty_area_use_highest_probability: bool = False,
-    fine_segmentation_empty_area_use_coarse_label: bool = False,
-    fine_segmentation_empty_area_use_largest_predicted_area: bool = False,
-    fine_segmentation_empty_area_coarse_output_values: np.ndarray | None = None,
     coarse_class_scores: np.ndarray | None = None,
     coarse_class_output_values: np.ndarray | None = None,
 ) -> Path:
@@ -881,31 +866,6 @@ def write_tiled_label_tiff(
     if not 0 <= int(background_output_value) <= 255:
         raise ValueError("background_output_value must be between 0 and 255")
     background_output_value = int(background_output_value)
-    fine_segmentation_empty_area_label = int(
-        background_output_value
-        if fine_segmentation_empty_area_label is None
-        else fine_segmentation_empty_area_label
-    )
-    if not 0 <= fine_segmentation_empty_area_label <= 255:
-        raise ValueError(
-            "fine_segmentation_empty_area_label must be between 0 and 255"
-        )
-    if value_to_class is not None and (
-        fine_segmentation_empty_area_label not in value_to_class
-    ):
-        raise ValueError(
-            "fine_segmentation_empty_area_label must exist in value_to_class"
-        )
-    if sum(
-        (
-            bool(fine_segmentation_empty_area_use_coarse_label),
-            bool(fine_segmentation_empty_area_use_highest_probability),
-            bool(fine_segmentation_empty_area_use_largest_predicted_area),
-        )
-    ) > 1:
-        raise ValueError(
-            "Only one fine empty-area fallback policy can be enabled"
-        )
     scale = 1 if magnification == "20x" else 2
     mpp = float(
         output_mpp
@@ -941,21 +901,8 @@ def write_tiled_label_tiff(
         width = int(parent_width_20x) * scale
         height = int(parent_height_20x) * scale
     coarse = np.asarray(coarse_output_values, dtype=np.uint8)
-    fine_empty_coarse = (
-        coarse
-        if fine_segmentation_empty_area_coarse_output_values is None
-        else np.asarray(
-            fine_segmentation_empty_area_coarse_output_values,
-            dtype=np.uint8,
-        )
-    )
     if coordinates.shape != (len(coarse), 2) or extents.shape != (len(coarse), 2):
         raise ValueError("coordinates, extents and coarse labels must align")
-    if fine_empty_coarse.shape != coarse.shape:
-        raise ValueError(
-            "fine_segmentation_empty_area_coarse_output_values must align "
-            "with coarse labels"
-        )
     if width <= 0 or height <= 0:
         raise ValueError("parent mask dimensions must be positive")
     if (coarse_class_scores is None) != (coarse_class_output_values is None):
@@ -1040,17 +987,7 @@ def write_tiled_label_tiff(
                 resized_probabilities,
                 candidate_values,
                 fine_probability_threshold,
-                (
-                    int(fine_empty_coarse[patch_index])
-                    if fine_segmentation_empty_area_use_coarse_label
-                    else fine_segmentation_empty_area_label
-                ),
-                fill_empty_with_highest_probability=(
-                    fine_segmentation_empty_area_use_highest_probability
-                ),
-                fill_empty_with_largest_predicted_area=(
-                    fine_segmentation_empty_area_use_largest_predicted_area
-                ),
+                background_value=background_output_value,
                 adaptive_thresholds=(fine_probability_thresholds_per_patch.get(patch_index) if fine_probability_thresholds_per_patch else None),
             ).astype(np.uint8)
         else:
@@ -1064,11 +1001,7 @@ def write_tiled_label_tiff(
                     (target_width, target_height),
                     resample=Image.Resampling.NEAREST,
                 ),
-                dtype=(
-                    np.int16
-                    if fine_segmentation_empty_area_use_coarse_label
-                    else np.uint8
-                ),
+                dtype=np.uint8,
             )
 
     tile_columns = ceil(width / tile_size)
@@ -1180,18 +1113,7 @@ def write_tiled_label_tiff(
                         slice(global_left - patch_x, global_right - patch_x),
                     )
                     fine_region = scaled_fine[patch_index][patch_slice]
-                    if fine_segmentation_empty_area_use_coarse_label:
-                        target_region = tile[tile_slice]
-                        # Reset this crop to its routed patch's CONCH coarse
-                        # label before painting VISTA-Path foreground pixels.
-                        target_region[:] = fine_empty_coarse[patch_index]
-                        valid = fine_region >= 0
-                        target_region[valid] = fine_region[valid].astype(
-                            np.uint8,
-                            copy=False,
-                        )
-                    else:
-                        tile[tile_slice] = fine_region
+                    tile[tile_slice] = fine_region
                 yield tile
 
     path = Path(path)
@@ -1235,19 +1157,7 @@ def write_tiled_label_tiff(
                 else None
             ),
             "fine_overlap_policy": "last stored patch row overwrites earlier crops",
-            "fine_subthreshold_output_value": (
-                "highest_probability_candidate"
-                if fine_segmentation_empty_area_use_highest_probability
-                else (
-                    "routed_patch_raw_conch_label"
-                    if fine_segmentation_empty_area_use_coarse_label
-                    else (
-                        "largest_predicted_area_candidate"
-                        if fine_segmentation_empty_area_use_largest_predicted_area
-                        else fine_segmentation_empty_area_label
-                    )
-                )
-            ),
+            "fine_subthreshold_output_value": background_output_value,
             "value_to_class": {
                 str(value): name for value, name in (value_to_class or {}).items()
             },

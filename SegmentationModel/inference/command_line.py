@@ -54,7 +54,7 @@ A JSON `null` threshold means that rule was not enabled.
 |---|---|
 | `candidate_fine_segmentation_class_min_softmax_probability` | Minimum raw target-class probability required for ordinary fine-segmentation candidate selection. |
 | `max_number_of_candidate_classes_for_fine_segmentation` | Maximum ordinary candidate classes fine segmented for one routed patch. |
-| `fine_segmentation_empty_area_label` | Empty-pixel policy: the routed patch's raw CONCH label in hybrid inference, the largest-predicted-area class in fine-only inference, or an explicitly configured fixed output-mask label. |
+| `vistapath_subthreshold_output_value` | Configured background label retained where no VISTA-Path class passes its threshold. |
 
 ## Input, tiling and encoder configuration
 

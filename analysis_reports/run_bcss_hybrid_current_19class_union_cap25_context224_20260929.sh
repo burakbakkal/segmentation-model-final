@@ -46,7 +46,6 @@ PYTHONPATH="$REPO" "$PYTHON" -u -m SegmentationModel.inference.infer \
   --softmax-probabilities-entropy-lower-threshold 0.1057 \
   --target-class-probability-lower-threshold tumor 0.0001 \
   --maximum-number-for-fine-segmentation 25 \
-  --fine-segmentation-empty-area-label 0 \
   --mask-output-format png \
   --tif-mask-output 20x \
   --job_dir "$ROOT" \

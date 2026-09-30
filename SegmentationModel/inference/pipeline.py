@@ -136,8 +136,6 @@ class SelectiveWSISegmenter(nn.Module):
         fine_batch_size: int = 8,
         fine_context_size_20x: int = VISTAPATH_SOURCE_CONTEXT_SIZE,
         vistapath_probability_threshold: float | None = None,
-        fine_segmentation_empty_area_use_highest_probability: bool = False,
-        fine_segmentation_empty_area_use_largest_predicted_area: bool = True,
         retain_fine_patch_images: bool = False,
         coarse_only: bool = False,
         fine_segmentation_only: bool = False,
@@ -202,12 +200,6 @@ class SelectiveWSISegmenter(nn.Module):
                 errors_file,
                 fine_batch_size=fine_batch_size,
                 probability_threshold=vistapath_probability_threshold,
-                fill_empty_with_highest_probability=(
-                    fine_segmentation_empty_area_use_highest_probability
-                ),
-                fill_empty_with_largest_predicted_area=(
-                    fine_segmentation_empty_area_use_largest_predicted_area
-                ),
                 retain_images=retain_fine_patch_images,
             )
         if (
@@ -611,9 +603,6 @@ class SelectiveWSISegmenter(nn.Module):
                             candidate_indices,
                             dataset_root,
                             vistapath_probability_threshold,
-                            fill_empty_with_highest_probability=(
-                                fine_segmentation_empty_area_use_highest_probability
-                            ),
                             crop_batch_size=fine_batch_size,
                             trident_patch_reader=trident_patch_reader,
                             retain_images=retain_fine_patch_images,
@@ -650,9 +639,6 @@ class SelectiveWSISegmenter(nn.Module):
                                         candidate_indices,
                                         dataset_root,
                                         vistapath_probability_threshold,
-                                        fill_empty_with_highest_probability=(
-                                            fine_segmentation_empty_area_use_highest_probability
-                                        ),
                                         crop_batch_size=fine_batch_size,
                                         trident_patch_reader=(
                                             trident_patch_reader
@@ -792,8 +778,6 @@ class SelectiveWSISegmenter(nn.Module):
         *,
         fine_batch_size: int,
         probability_threshold: float | None,
-        fill_empty_with_highest_probability: bool,
-        fill_empty_with_largest_predicted_area: bool,
         retain_images: bool,
     ) -> ParentInferenceResult:
         """Run VISTA-Path on every supported native square tile without CONCH."""
@@ -872,12 +856,6 @@ class SelectiveWSISegmenter(nn.Module):
                         candidate_indices,
                         dataset_root,
                         probability_threshold,
-                        fill_empty_with_highest_probability=(
-                            fill_empty_with_highest_probability
-                        ),
-                        fill_empty_with_largest_predicted_area=(
-                            fill_empty_with_largest_predicted_area
-                        ),
                         crop_batch_size=fine_batch_size,
                         trident_patch_reader=trident_patch_reader,
                         retain_images=retain_images,
@@ -905,12 +883,6 @@ class SelectiveWSISegmenter(nn.Module):
                                 candidate_indices,
                                 dataset_root,
                                 probability_threshold,
-                                fill_empty_with_highest_probability=(
-                                    fill_empty_with_highest_probability
-                                ),
-                                fill_empty_with_largest_predicted_area=(
-                                    fill_empty_with_largest_predicted_area
-                                ),
                                 crop_batch_size=fine_batch_size,
                                 trident_patch_reader=trident_patch_reader,
                                 retain_images=retain_images,
@@ -1012,8 +984,6 @@ class SelectiveWSISegmenter(nn.Module):
         dataset_root: str | Path,
         probability_threshold: float | None,
         *,
-        fill_empty_with_highest_probability: bool = False,
-        fill_empty_with_largest_predicted_area: bool = False,
         crop_batch_size: int,
         trident_patch_reader: (
             Callable[[Sequence[PatchRecord]], list[Image.Image]] | None
@@ -1070,12 +1040,6 @@ class SelectiveWSISegmenter(nn.Module):
                 crop_batch_size=crop_batch_size,
                 output_center_size=output_center_size,
                 retain_images=retain_images,
-                fill_empty_with_highest_probability=(
-                    fill_empty_with_highest_probability
-                ),
-                fill_empty_with_largest_predicted_area=(
-                    fill_empty_with_largest_predicted_area
-                ),
             )
         prediction_args = {
             "batch_size": crop_batch_size,
@@ -1115,8 +1079,6 @@ class SelectiveWSISegmenter(nn.Module):
                 np.asarray(candidate_indices[patch_index], dtype=np.int64),
                 probability_threshold=probability_threshold,
                 background_value=-1,
-                fill_empty_with_highest_probability=fill_empty_with_highest_probability,
-                fill_empty_with_largest_predicted_area=fill_empty_with_largest_predicted_area,
                 adaptive_thresholds=adaptive_thresholds,
             )
             if output_center_size is not None:
@@ -1159,8 +1121,6 @@ class SelectiveWSISegmenter(nn.Module):
         crop_batch_size: int,
         output_center_size: int | None,
         retain_images: bool,
-        fill_empty_with_highest_probability: bool,
-        fill_empty_with_largest_predicted_area: bool,
     ) -> tuple[
         dict[int, np.ndarray],
         dict[int, np.ndarray],
@@ -1200,19 +1160,6 @@ class SelectiveWSISegmenter(nn.Module):
             exclusive = np.full(local_mask.shape, -1, dtype=np.int16)
             for local_value, target_index in enumerate(indices, start=1):
                 exclusive[local_mask == local_value] = int(target_index)
-            if fill_empty_with_highest_probability:
-                empty = exclusive < 0
-                if np.any(empty):
-                    exclusive[empty] = indices[
-                        np.argmax(probabilities[:, empty], axis=0)
-                    ]
-            elif fill_empty_with_largest_predicted_area:
-                areas = [
-                    int(np.count_nonzero(probabilities[row] >= threshold))
-                    for row, threshold in enumerate(prediction.thresholds)
-                ]
-                if np.any(exclusive < 0):
-                    exclusive[exclusive < 0] = int(indices[int(np.argmax(areas))])
             output_image = image
             if output_center_size is not None:
                 size = int(output_center_size)

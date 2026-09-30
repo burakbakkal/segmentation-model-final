@@ -23,7 +23,7 @@ from pathlib import Path
 import shutil
 import time
 
-from ..common.config import target_names, tissue_output_values
+from ..common.config import target_names
 from ..common.utils.reproducibility import write_json_atomic
 from .command_line import (
     DEFAULT_VISTAPATH_CHECKPOINT,
@@ -44,93 +44,6 @@ from .command_line import (
     load_inference_model_config,
     run_standalone_command,
 )
-
-
-def _resolve_fine_segmentation_empty_area_label(
-    requested_label: int | None,
-    tissues,
-    background_output_value: int,
-) -> int:
-    """Resolve and validate the label used for threshold-empty fine pixels."""
-
-    label = (
-        int(background_output_value)
-        if requested_label is None
-        else int(requested_label)
-    )
-    if not 0 <= label <= 255:
-        raise ValueError(
-            "--fine-segmentation-empty-area-label must be an integer between "
-            "0 and 255"
-        )
-    valid_labels = {
-        int(background_output_value),
-        *map(int, tissue_output_values(tissues)),
-    }
-    if label not in valid_labels:
-        raise ValueError(
-            "--fine-segmentation-empty-area-label must equal the configured "
-            "tissue-segmenter background label or one of the target-class mask "
-            f"values; valid labels are {sorted(valid_labels)}"
-        )
-    return label
-
-
-def _fine_segmentation_empty_area_uses_coarse_label(
-    requested_label: int | None,
-    *,
-    fine_segmentation_only: bool,
-    use_highest_probability: bool,
-    use_largest_predicted_area: bool = False,
-) -> bool:
-    """Return whether threshold-empty fine pixels retain coarse labels.
-
-    An omitted fixed label means "keep the underlying coarse prediction" in
-    normal coarse-to-fine inference. Fine-only inference has no CONCH result to
-    retain, so its omitted-label fallback remains the configured background.
-    """
-
-    return (
-        requested_label is None
-        and not fine_segmentation_only
-        and not use_highest_probability
-        and not use_largest_predicted_area
-    )
-
-
-def _fine_segmentation_empty_area_uses_largest_predicted_area(
-    requested_label: int | None,
-    *,
-    fine_segmentation_only: bool,
-    use_highest_probability: bool,
-    use_largest_predicted_area: bool = False,
-) -> bool:
-    """Return whether empty pixels use the largest thresholded predicted class."""
-
-    return (
-        requested_label is None
-        and not use_highest_probability
-        and (fine_segmentation_only or use_largest_predicted_area)
-    )
-
-
-def _validate_fine_segmentation_empty_area_options(args: argparse.Namespace) -> None:
-    """Reject ambiguous explicit empty-area fallback configurations."""
-
-    explicit_options = sum(
-        (
-            args.fine_segmentation_empty_area_label is not None,
-            bool(args.fine_segmentation_empty_area_use_highest_probability),
-            bool(args.fine_segmentation_empty_area_use_largest_predicted_area),
-        )
-    )
-    if explicit_options > 1:
-        raise ValueError(
-            "--fine-segmentation-empty-area-label, "
-            "--fine-segmentation-empty-area-use-highest-probability, and "
-            "--fine-segmentation-empty-area-use-largest-predicted-area are "
-            "mutually exclusive"
-        )
 
 
 def _command_infer_single(args: argparse.Namespace) -> int:
@@ -250,63 +163,11 @@ def _command_infer_single(args: argparse.Namespace) -> int:
                 "thresholding; use --vistapath-execution-mode model-wrapper "
                 "for a fixed threshold"
             )
-        if (
-            args.fine_segmentation_empty_area_label is None
-            and not args.fine_segmentation_empty_area_use_highest_probability
-            and not args.fine_segmentation_empty_area_use_largest_predicted_area
-        ):
-            # Preserve the official categorical PNG: class 0 remains background
-            # where none of the requested classes passes its adaptive threshold.
-            args.fine_segmentation_empty_area_label = background_output_value
-    _validate_fine_segmentation_empty_area_options(args)
-    fine_segmentation_empty_area_label = (
-        _resolve_fine_segmentation_empty_area_label(
-            args.fine_segmentation_empty_area_label,
-            tissues,
-            background_output_value,
-        )
-    )
-    fine_segmentation_empty_area_use_coarse_label = (
-        _fine_segmentation_empty_area_uses_coarse_label(
-            args.fine_segmentation_empty_area_label,
-            fine_segmentation_only=args.fine_segmentation_only,
-            use_highest_probability=(
-                args.fine_segmentation_empty_area_use_highest_probability
-            ),
-            use_largest_predicted_area=(
-                args.fine_segmentation_empty_area_use_largest_predicted_area
-            ),
-        )
-    )
-    fine_segmentation_empty_area_use_largest_predicted_area = (
-        _fine_segmentation_empty_area_uses_largest_predicted_area(
-            args.fine_segmentation_empty_area_label,
-            fine_segmentation_only=args.fine_segmentation_only,
-            use_highest_probability=(
-                args.fine_segmentation_empty_area_use_highest_probability
-            ),
-            use_largest_predicted_area=(
-                args.fine_segmentation_empty_area_use_largest_predicted_area
-            ),
-        )
-    )
     print(f"Inference prompt set: {prompt_set_path}", flush=True)
     print(f"Target classes: {list(target_names(tissues))}", flush=True)
     print(
-        "Fine-segmentation empty-area policy: "
-        + (
-            "per-pixel highest VISTA-Path candidate probability"
-            if args.fine_segmentation_empty_area_use_highest_probability
-            else (
-                "routed patch's CONCH coarse label"
-                if fine_segmentation_empty_area_use_coarse_label
-                else (
-                    "label whose VISTA-Path mask has the largest predicted area"
-                    if fine_segmentation_empty_area_use_largest_predicted_area
-                    else f"fixed output label {fine_segmentation_empty_area_label}"
-                )
-            )
-        ),
+        "VISTA-Path subthreshold policy: configured background label "
+        f"{background_output_value} (official behavior)",
         flush=True,
     )
     tif_mask_outputs = _resolve_tif_mask_outputs(args.tif_mask_output)
@@ -792,12 +653,6 @@ def _command_infer_single(args: argparse.Namespace) -> int:
                 vistapath_probability_threshold=(
                     args.vistapath_probability_threshold
                 ),
-                fine_segmentation_empty_area_use_highest_probability=(
-                    args.fine_segmentation_empty_area_use_highest_probability
-                ),
-                fine_segmentation_empty_area_use_largest_predicted_area=(
-                    fine_segmentation_empty_area_use_largest_predicted_area
-                ),
                 retain_fine_patch_images=(
                     args.keep_images_and_masks_of_fine_segmented_patches
                 ),
@@ -812,18 +667,6 @@ def _command_infer_single(args: argparse.Namespace) -> int:
                 result,
                 tissues,
                 background_output_value=background_output_value,
-                fine_segmentation_empty_area_label=(
-                    fine_segmentation_empty_area_label
-                ),
-                fine_segmentation_empty_area_use_highest_probability=(
-                    args.fine_segmentation_empty_area_use_highest_probability
-                ),
-                fine_segmentation_empty_area_use_coarse_label=(
-                    fine_segmentation_empty_area_use_coarse_label
-                ),
-                fine_segmentation_empty_area_use_largest_predicted_area=(
-                    fine_segmentation_empty_area_use_largest_predicted_area
-                ),
                 visualization_max_dimension=args.visualization_max_dimension,
                 tif_mask_outputs=tif_mask_outputs,
                 mask_output_format=args.mask_output_format,
@@ -1076,24 +919,7 @@ def _command_infer_single(args: argparse.Namespace) -> int:
             "max_number_of_candidate_classes_for_fine_segmentation": (
                 candidate_max_classes
             ),
-            "fine_segmentation_empty_area_label": (
-                "coarse_segmentation_label"
-                if fine_segmentation_empty_area_use_coarse_label
-                else (
-                    "class_with_largest_predicted_area"
-                    if fine_segmentation_empty_area_use_largest_predicted_area
-                    else fine_segmentation_empty_area_label
-                )
-            ),
-            "fine_segmentation_empty_area_use_coarse_label": bool(
-                fine_segmentation_empty_area_use_coarse_label
-            ),
-            "fine_segmentation_empty_area_use_largest_predicted_area": bool(
-                fine_segmentation_empty_area_use_largest_predicted_area
-            ),
-            "fine_segmentation_empty_area_use_highest_probability": bool(
-                args.fine_segmentation_empty_area_use_highest_probability
-            ),
+            "vistapath_subthreshold_output_value": background_output_value,
             "wsi_dir": args.wsi_dir,
             "gpu": args.gpu,
             "gpus": args.gpus,
@@ -1337,12 +1163,6 @@ def command_infer(args: argparse.Namespace) -> int:
         background_output_value=(
             args.mask_value_for_areas_excluded_by_tissue_segmenter
         ),
-    )
-    _validate_fine_segmentation_empty_area_options(args)
-    _resolve_fine_segmentation_empty_area_label(
-        args.fine_segmentation_empty_area_label,
-        tissues,
-        background_output_value,
     )
     worker_args = argparse.Namespace(**vars(args))
     worker_args.target_classes = None
@@ -1597,42 +1417,6 @@ def configure_parser(infer: argparse.ArgumentParser) -> None:
             help=(
                 "Optional fixed foreground threshold. Omit to use the current "
                 "official adaptive Otsu threshold on each full source context."
-            ),
-        )
-    infer.add_argument(
-            "--fine-segmentation-empty-area-label",
-            type=int,
-            default=None,
-            metavar="LABEL",
-            help=(
-                "Output-mask label written inside a successfully fine-segmented "
-                "VISTA-Path crop where no candidate class reaches the foreground "
-                "threshold. It must equal the configured background label or one "
-                "of the configured target-class mask values. In normal coarse-to-"
-                "fine inference, omission keeps the official script's background "
-                "label in batched-official/official-script mode, or the routed patch's CONCH "
-                "label in model-wrapper mode. In --fine-segmentation-only, "
-                "model-wrapper mode defaults to the largest predicted class."
-            ),
-        )
-    infer.add_argument(
-            "--fine-segmentation-empty-area-use-highest-probability",
-            action="store_true",
-            help=(
-                "For pixels where no VISTA-Path candidate reaches the foreground "
-                "threshold, write the output label of the candidate with the "
-                "highest foreground probability at that pixel. Failed crops "
-                "still use --fine-segmentation-empty-area-label."
-            ),
-        )
-    infer.add_argument(
-            "--fine-segmentation-empty-area-use-largest-predicted-area",
-            action="store_true",
-            help=(
-                "For pixels where no VISTA-Path candidate reaches the foreground "
-                "threshold, write the output label of the candidate whose "
-                "thresholded mask has the largest predicted area in that crop. "
-                "Exact area ties use the first candidate in prompt order."
             ),
         )
     infer.add_argument(

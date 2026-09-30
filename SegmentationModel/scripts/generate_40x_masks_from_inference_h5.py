@@ -88,27 +88,6 @@ def _generate_one(
             ).items()
         }
         background_value = int(handle.attrs["background_output_value"])
-        fine_segmentation_empty_area_label = int(
-            handle.attrs.get(
-                "fine_segmentation_empty_area_label", background_value
-            )
-        )
-        fine_segmentation_empty_area_use_coarse_label = bool(
-            handle.attrs.get(
-                "fine_segmentation_empty_area_use_coarse_label", False
-            )
-        )
-        fine_segmentation_empty_area_use_highest_probability = bool(
-            handle.attrs.get(
-                "fine_segmentation_empty_area_use_highest_probability", False
-            )
-        )
-        fine_segmentation_empty_area_use_largest_predicted_area = bool(
-            handle.attrs.get(
-                "fine_segmentation_empty_area_use_largest_predicted_area",
-                False,
-            )
-        )
         threshold_attribute = handle.attrs["vistapath_probability_threshold"]
         try:
             probability_threshold = float(threshold_attribute)
@@ -123,31 +102,6 @@ def _generate_one(
         coarse_labels = np.asarray(
             handle["coarse_segmentation_label"], dtype=np.uint8
         )
-        raw_conch_labels = coarse_labels.copy()
-        if (
-            fine_segmentation_empty_area_use_coarse_label
-            and "target_classes_cosine_similarities" in handle
-            and "target_classes_names" in handle
-        ):
-            target_names = [
-                _text(value) for value in handle["target_classes_names"][:]
-            ]
-            class_to_value = {
-                str(name): int(value) for value, name in value_to_class.items()
-            }
-            target_output_values = np.asarray(
-                [class_to_value[name] for name in target_names],
-                dtype=np.uint8,
-            )
-            raw_conch_labels = target_output_values[
-                np.argmax(
-                    np.asarray(
-                        handle["target_classes_cosine_similarities"],
-                        dtype=np.float32,
-                    ),
-                    axis=1,
-                )
-            ]
         fine_indices = np.asarray(
             handle["indices_of_fine_segmented_patches"], dtype=np.int64
         )
@@ -243,19 +197,6 @@ def _generate_one(
         parent_height_40x=native_height,
         output_mpp=native_mpp,
         background_output_value=background_value,
-        fine_segmentation_empty_area_label=(
-            fine_segmentation_empty_area_label
-        ),
-        fine_segmentation_empty_area_use_coarse_label=(
-            fine_segmentation_empty_area_use_coarse_label
-        ),
-        fine_segmentation_empty_area_use_highest_probability=(
-            fine_segmentation_empty_area_use_highest_probability
-        ),
-        fine_segmentation_empty_area_use_largest_predicted_area=(
-            fine_segmentation_empty_area_use_largest_predicted_area
-        ),
-        fine_segmentation_empty_area_coarse_output_values=raw_conch_labels,
     )
     if not _valid_existing_tiff(output_path, native_width, native_height):
         raise RuntimeError(f"Generated TIFF failed validation: {output_path}")

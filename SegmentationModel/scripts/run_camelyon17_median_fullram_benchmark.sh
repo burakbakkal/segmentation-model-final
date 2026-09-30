@@ -44,7 +44,6 @@ start_nanoseconds=$(date +%s%N)
   --target-class-probability-lower-threshold tumor 0.5 \
   --maximum-percentage-for-fine-segmentation 1 \
   --maximum-number-for-fine-segmentation 500 \
-  --fine-segmentation-empty-area-label 0 \
   --mask-output-format png \
   --tif-mask-output 20x 40x \
   --job_dir "$JOB" > "$ROOT/inference.log" 2>&1 &

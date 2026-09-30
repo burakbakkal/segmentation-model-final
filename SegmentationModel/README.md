@@ -326,8 +326,7 @@ CONCH patch without surrounding context. The wrapper writes the full configured
 source-crop result at the crop's WSI coordinates; under the default this is the
 full 1024x1024 result rather than only its center 224x224. An optional real-checkpoint parity test
 compares these categorical masks pixel-for-pixel against the official script.
-Official label `0` stays the configured background label by default; set
-`--fine-segmentation-empty-area-label` to override it. At 40x, the categorical
+Official label `0` always stays the configured background label. At 40x, the categorical
 mask is enlarged with nearest-neighbor interpolation, not re-thresholded.
 
 Inference always starts from original raw WSIs:
@@ -448,14 +447,9 @@ the selected TRIDENT segmenter (HEST by default). A user-supplied inference
 prompt JSON assigns background and every target a distinct uint8 integer in
 `output_mask.value_to_class`; generated prompt sets assign ordered values in prompt
 order. These same values are used consistently by coarse patches, fine masks,
-TIFFs, PNG colors, and HDF5. Inside successfully fine-segmented crops, pixels
-where no VISTA-Path class passes its probability threshold keep the official
-background label by default in batched-official and official-script modes. The legacy model-wrapper
-mode instead retains the routed patch's raw CONCH top-1 label by default.
-`--fine-segmentation-empty-area-label LABEL` chooses a fixed configured output
-label in either mode. In model-wrapper fine-segmentation-only mode, the
-omitted-label default is the class with the largest thresholded VISTA-Path
-mask area.
+TIFFs, PNG colors, and HDF5. Inside successfully fine-segmented crops, pixels where no VISTA-Path class
+passes its probability threshold retain the configured background label,
+matching the official categorical-mask behavior in every execution mode.
 `--tif-mask-output 20x` selects only 20x output; `--tif-mask-output 40x`
 selects only 40x output; and `--tif-mask-output 20x 40x` selects both. The
 default magnification is 20x. With `--mask-output-format bigtiff`, these are
@@ -473,20 +467,13 @@ instead rereads each native 224×224,
 performs preprocessing and inference at 512×512. Following
 VISTA-Path's continuous-mask approach, each candidate-class probability map is
 restored with bilinear interpolation and thresholded over the full context
-before the full result is placed at its WSI coordinates. In batched-official
-and official-script modes, the categorical mask is used directly and label `0`
-stays background by default. In legacy model-wrapper mode, saved full-context
-thresholds are reused when generating masks at another magnification. There,
-pixels for which no class reaches the threshold receive the routed patch's
-raw CONCH top-1 label in hybrid mode and the largest-predicted-area class in
-fine-only mode, unless `--fine-segmentation-empty-area-label` selects a fixed label or
-`--fine-segmentation-empty-area-use-highest-probability` selects the locally
-highest-probability candidate instead. The explicit
-`--fine-segmentation-empty-area-use-largest-predicted-area` option uses the
-candidate whose thresholded mask has the largest area in either mode. When two
+before the full result is placed at its WSI coordinates. The categorical mask is used directly in official-equivalent modes. In the
+legacy model-wrapper mode, saved full-context thresholds are reused when
+generating masks at another magnification, and subthreshold pixels likewise
+retain the configured background label. When two
 fine fields overlap, patches are applied in ascending source-HDF5 row order
 and the later crop overwrites the earlier crop at every overlap pixel, including
-with its mode-specific fallback label. The final integer class-label mask is never
+with the configured background label. The final integer class-label mask is never
 bilinearly interpolated.
 
 Because each routed fine result now covers a 1024×1024 area, it may also

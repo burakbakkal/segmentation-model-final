@@ -71,8 +71,6 @@ def merge_vistapath_probability_maps(
     candidate_class_indices: np.ndarray,
     probability_threshold: float | None = None,
     background_value: int = -1,
-    fill_empty_with_highest_probability: bool = False,
-    fill_empty_with_largest_predicted_area: bool = False,
     adaptive_thresholds: np.ndarray | None = None,
 ) -> np.ndarray:
     """Threshold per class and merge largest-first, smaller masks last.
@@ -85,10 +83,9 @@ def merge_vistapath_probability_maps(
     restoring a cropped probability map at another output magnification.
 
     Python's stable sorting preserves candidate order for equal-area masks;
-    consequently, the later equal-area candidate wins an overlap. Optional
-    empty-pixel policies can use either the per-pixel probability argmax or the
-    class whose thresholded mask has the largest area; largest-area ties use
-    the first candidate in input order.
+    consequently, the later equal-area candidate wins an overlap. Pixels not
+    covered by any thresholded class retain ``background_value``, matching the
+    official categorical-mask behavior.
     """
     probabilities = np.asarray(probabilities, dtype=np.float32)
     candidate_class_indices = np.asarray(candidate_class_indices)
@@ -102,21 +99,11 @@ def merge_vistapath_probability_maps(
         raise ValueError("At least one VISTA-Path candidate class is required")
     if probability_threshold is not None and not 0 <= probability_threshold <= 1:
         raise ValueError("VISTA-Path probability threshold must be in [0, 1]")
-    if (
-        fill_empty_with_highest_probability
-        and fill_empty_with_largest_predicted_area
-    ):
-        raise ValueError(
-            "Empty VISTA-Path pixels cannot use both per-pixel highest "
-            "probability and largest predicted area"
-        )
-
     merged_mask = np.full(
         probabilities.shape[1:],
         int(background_value),
         dtype=np.int16,
     )
-    covered = np.zeros(probabilities.shape[1:], dtype=bool)
     mask_components: list[tuple[int, np.ndarray, int]] = []
 
     if adaptive_thresholds is not None:
@@ -140,23 +127,6 @@ def merge_vistapath_probability_maps(
     for class_index, binary_mask, _ in mask_components:
         foreground = binary_mask == 1
         merged_mask[foreground] = class_index
-        covered |= foreground
-
-    if fill_empty_with_highest_probability:
-        empty = ~covered
-        if np.any(empty):
-            winners = np.argmax(probabilities[:, empty], axis=0)
-            merged_mask[empty] = candidate_class_indices[winners]
-    elif fill_empty_with_largest_predicted_area:
-        empty = ~covered
-        if np.any(empty):
-            # ``max`` returns the first component for an exact area tie, giving
-            # deterministic candidate-input-order tie-breaking.
-            largest_area_class = max(
-                mask_components,
-                key=lambda component: component[2],
-            )[0]
-            merged_mask[empty] = int(largest_area_class)
 
     return merged_mask
 

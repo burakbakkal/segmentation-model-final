@@ -117,10 +117,8 @@ visualization downsample, requested TIFF outputs, and the status-code mapping.
 JSON-valued attributes and datasets are explicitly named with their encoding
 where applicable. The prompt set defines the output-mask value reserved for
 background outside tissue retained by the segmenter. The
-`fine_segmentation_empty_area_policy` attribute records whether a threshold-
-empty fine pixel uses the routed patch's CONCH coarse label, the fine-only
-class with the largest predicted area, a fixed configured output-mask label,
-or the highest VISTA-Path candidate probability at that pixel.
+The `vistapath_subthreshold_output_value` attribute records the configured
+background label retained where no VISTA-Path class passes its threshold.
 """
 
 
@@ -275,10 +273,6 @@ def save_parent_inference(
     result: ParentInferenceResult,
     tissue_classes: list[TissueClass],
     background_output_value: int = 0,
-    fine_segmentation_empty_area_label: int | None = None,
-    fine_segmentation_empty_area_use_highest_probability: bool = False,
-    fine_segmentation_empty_area_use_coarse_label: bool = False,
-    fine_segmentation_empty_area_use_largest_predicted_area: bool = False,
     visualization_max_dimension: int = 1000,
     tif_mask_outputs: tuple[str, ...] = ("20x",),
     mask_output_format: str = "bigtiff",
@@ -293,15 +287,6 @@ def save_parent_inference(
     background_output_value = int(background_output_value)
     if not 0 <= background_output_value <= 255:
         raise ValueError("background_output_value must be between 0 and 255")
-    fine_segmentation_empty_area_label = int(
-        background_output_value
-        if fine_segmentation_empty_area_label is None
-        else fine_segmentation_empty_area_label
-    )
-    if not 0 <= fine_segmentation_empty_area_label <= 255:
-        raise ValueError(
-            "fine_segmentation_empty_area_label must be between 0 and 255"
-        )
     h5_directory = output_root / "h5_files_per_wsi"
     _write_h5_schema_explanation(h5_directory)
     h5_path = h5_directory / f"{batch.parent_stem}.h5"
@@ -311,32 +296,7 @@ def save_parent_inference(
         result.coarse_indices, dtype=np.int16
     )
     output_values = np.asarray(tissue_output_values(tissue_classes), dtype=np.uint8)
-    valid_output_values = {background_output_value, *map(int, output_values)}
-    if fine_segmentation_empty_area_label not in valid_output_values:
-        raise ValueError(
-            "fine_segmentation_empty_area_label must equal the background label "
-            "or one of the configured target-class output values; valid labels "
-            f"are {sorted(valid_output_values)}"
-        )
-    if (
-        sum(
-            (
-                bool(fine_segmentation_empty_area_use_coarse_label),
-                bool(fine_segmentation_empty_area_use_highest_probability),
-                bool(fine_segmentation_empty_area_use_largest_predicted_area),
-            )
-        )
-        > 1
-    ):
-        raise ValueError(
-            "Only one fine empty-area fallback policy can be enabled"
-        )
     fine_only = result.routing_mode == "fine_segmentation_only"
-    if fine_only and fine_segmentation_empty_area_use_coarse_label:
-        raise ValueError(
-            "Fine-segmentation-only mode cannot retain a coarse label because "
-            "CONCH is not run"
-        )
     configured_fine_context_size = getattr(result, "fine_context_size_20x", None)
     fine_context_size_20x = (
         int(configured_fine_context_size)
@@ -349,7 +309,6 @@ def save_parent_inference(
         coarse_output_values = np.full(
             len(batch.records), background_output_value, dtype=np.uint8
         )
-        raw_conch_output_values = coarse_output_values.copy()
         coarse_spatial_scores = None
     else:
         if np.any(coarse_internal_indices < 0) or np.any(
@@ -359,9 +318,6 @@ def save_parent_inference(
                 "Every tissue-segmenter-retained patch must have one target-class index"
             )
         coarse_output_values = output_values[coarse_internal_indices]
-        raw_conch_output_values = output_values[
-            np.argmax(np.asarray(result.raw_target_cosines), axis=1)
-        ]
         # Raw CONCH class cosines drive coarse segmentation and routing.
         coarse_spatial_scores = np.asarray(
             result.raw_target_cosines,
@@ -408,7 +364,7 @@ def save_parent_inference(
     )
     final_masks = np.full(
         (len(fine_indices), final_height, final_width),
-        fine_segmentation_empty_area_label,
+        background_output_value,
         dtype=np.int16,
     )
     fine_output_masks: dict[int, np.ndarray] = {}
@@ -427,18 +383,9 @@ def save_parent_inference(
             )
         internal_mask = np.asarray(result.fine_masks[patch_index], dtype=np.int16)
         valid = internal_mask >= 0
-        fine_empty_storage_value = (
-            int(raw_conch_output_values[patch_index])
-            if fine_segmentation_empty_area_use_coarse_label
-            else fine_segmentation_empty_area_label
-        )
-        # Hybrid mode resolves empty pixels to this routed patch's raw CONCH
-        # top-1 output value. Fine-only largest-area fallback is already
-        # resolved in the VISTA-Path multiclass merge.
+        # Official VISTA-Path leaves subthreshold pixels as background.
         output_mask = np.full(
-            internal_mask.shape,
-            fine_empty_storage_value,
-            dtype=np.int16,
+            internal_mask.shape, background_output_value, dtype=np.int16
         )
         output_mask[valid] = output_values[internal_mask[valid]]
         final_masks[row] = output_mask
@@ -475,20 +422,6 @@ def save_parent_inference(
         context_20x_y = int(record.spatial_y) - context_margin_20x
         display_mask = fine_output_masks[patch_index]
         display_candidate_names = list(result.candidate_names[patch_index])
-        if fine_segmentation_empty_area_use_coarse_label:
-            coarse_value = int(raw_conch_output_values[patch_index])
-            display_mask = np.where(
-                display_mask >= 0,
-                display_mask,
-                coarse_value,
-            ).astype(np.int16)
-            coarse_class_name = next(
-                tissue.name
-                for value, tissue in zip(output_values, tissue_classes)
-                if int(value) == coarse_value
-            )
-            if coarse_class_name not in display_candidate_names:
-                display_candidate_names.append(coarse_class_name)
         save_fine_segmented_patch_image(
             patch_image,
             display_mask,
@@ -572,18 +505,7 @@ def save_parent_inference(
             ),
             "background_class_name": "background",
             "background_output_value": background_output_value,
-            "fine_segmentation_empty_area_label": (
-                fine_segmentation_empty_area_label
-            ),
-            "fine_segmentation_empty_area_use_highest_probability": bool(
-                fine_segmentation_empty_area_use_highest_probability
-            ),
-            "fine_segmentation_empty_area_use_coarse_label": bool(
-                fine_segmentation_empty_area_use_coarse_label
-            ),
-            "fine_segmentation_empty_area_use_largest_predicted_area": bool(
-                fine_segmentation_empty_area_use_largest_predicted_area
-            ),
+            "vistapath_subthreshold_output_value": background_output_value,
             "output_mask_value_to_class_json": json.dumps(
                 {
                     str(background_output_value): "background",
@@ -642,32 +564,15 @@ def save_parent_inference(
                 "normalized target-softmax entropy >= its lower threshold"
             ),
             "coarse_tissue_rule": (
-                (
-                    "not applicable: fine-segmentation-only mode does not run "
-                    "CONCH or produce coarse labels; below-threshold fine pixels "
-                    + (
-                        "use the class having the highest VISTA-Path probability "
-                        "at that pixel, while failed crops "
-                        if fine_segmentation_empty_area_use_highest_probability
-                        else (
-                            "use the class whose thresholded VISTA-Path mask has "
-                            "the largest predicted area, while failed crops "
-                            if fine_segmentation_empty_area_use_largest_predicted_area
-                            else (
-                                "use the configured fine-segmentation empty-area label "
-                                f"{fine_segmentation_empty_area_label}, while failed crops "
-                            )
-                        )
-                    )
-                    + f"use background label {background_output_value}"
-                )
+                f"not applicable: fine-segmentation-only mode does not run CONCH; "
+                f"subthreshold and failed fine crops use background label "
+                f"{background_output_value}"
                 if fine_only
                 else (
                     "each retained tile stores its own top-1 class; spatial coarse "
                     "masks uniformly average per-class raw CONCH cosine similarities, "
-                    "then take pixel-wise argmax; "
-                    f"output value {background_output_value} is reserved for "
-                    "spatial background outside retained tissue"
+                    "then take pixel-wise argmax; subthreshold fine pixels use "
+                    f"background label {background_output_value}"
                 )
             ),
             "coarse_spatial_overlap_policy": (
@@ -702,29 +607,9 @@ def save_parent_inference(
             "final_fine_segmentation_masks_as_multi_class_labels_resolution": (
                 f"{final_height}x{final_width}"
             ),
-            "fine_segmentation_empty_area_policy": (
-                (
-                    "pixels where no VISTA-Path candidate reaches the foreground "
-                    "threshold use the output label of the candidate with the "
-                    "highest foreground probability at that pixel"
-                )
-                if fine_segmentation_empty_area_use_highest_probability
-                else (
-                    "pixels where no VISTA-Path candidate reaches the foreground "
-                    "threshold use that routed patch's raw CONCH top-1 output label"
-                    if fine_segmentation_empty_area_use_coarse_label
-                    else (
-                        "pixels where no VISTA-Path candidate reaches the foreground "
-                        "threshold use the candidate whose thresholded mask has the "
-                        "largest predicted area in that crop"
-                        if fine_segmentation_empty_area_use_largest_predicted_area
-                        else (
-                            "pixels where no VISTA-Path candidate reaches the foreground "
-                            f"threshold use output-mask label "
-                            f"{fine_segmentation_empty_area_label}"
-                        )
-                    )
-                )
+            "vistapath_subthreshold_policy": (
+                "official behavior: pixels where no class passes its "
+                f"threshold use background label {background_output_value}"
             ),
             "fine_segmentation_status_code_to_name_json": json.dumps(
                 {
@@ -776,9 +661,6 @@ def save_parent_inference(
         coarse_class_output_values=(None if fine_only else output_values),
         downsample=visualization_downsample,
         fine_context_size=fine_context_size_20x,
-        fine_segmentation_empty_area_use_coarse_label=(
-            fine_segmentation_empty_area_use_coarse_label
-        ),
     )
     parent_width_20x = width or inferred_visualization_width
     parent_height_20x = height or inferred_visualization_height
@@ -956,23 +838,6 @@ def save_parent_inference(
                 fine_candidate_output_values=fine_candidate_output_values,
                 fine_probability_threshold=result.vistapath_probability_threshold,
                 fine_probability_thresholds_per_patch=threshold_by_patch,
-                fine_segmentation_empty_area_label=(
-                    fine_segmentation_empty_area_label
-                ),
-                fine_segmentation_empty_area_use_highest_probability=(
-                    fine_segmentation_empty_area_use_highest_probability
-                ),
-                fine_segmentation_empty_area_use_coarse_label=(
-                    fine_segmentation_empty_area_use_coarse_label
-                ),
-                fine_segmentation_empty_area_use_largest_predicted_area=(
-                    fine_segmentation_empty_area_use_largest_predicted_area
-                ),
-                fine_segmentation_empty_area_coarse_output_values=(
-                    raw_conch_output_values
-                    if fine_segmentation_empty_area_use_coarse_label
-                    else None
-                ),
                 fine_context_size_20x=fine_context_size_20x,
                 coordinates_40x=exact_coordinates_40x,
                 patch_extents_40x=exact_patch_extents_40x,
