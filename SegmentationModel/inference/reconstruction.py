@@ -200,7 +200,6 @@ def render_color_map(
     label_map: np.ndarray,
     tissue_classes: Sequence[TissueClass],
     background_color: tuple[int, int, int] = (255, 255, 255),
-    background_output_value: int = 0,
 ) -> Image.Image:
     """Render configured target values and the reserved background value.
 
@@ -244,7 +243,6 @@ def save_fine_segmented_patch_image(
     colored_mask = render_color_map(
         labels,
         tissue_classes,
-        background_output_value=background_output_value,
     )
 
     try:
@@ -459,7 +457,6 @@ def save_overview_visualizations(
     colors = render_color_map(
         labels,
         tissue_classes,
-        background_output_value=background_output_value,
     )
     base_array = np.asarray(base, dtype=np.float32)
     color_array = np.asarray(colors, dtype=np.float32)
@@ -827,7 +824,6 @@ def write_tiled_label_tiff(
     fine_masks_are_final: bool = False,
     fine_candidate_output_values: Mapping[int, np.ndarray] | None = None,
     fine_probability_threshold: float | None = None,
-    fine_probability_thresholds_per_patch: Mapping[int, np.ndarray] | None = None,
     fine_context_size_20x: int | None = None,
     coordinates_40x: np.ndarray | None = None,
     patch_extents_40x: np.ndarray | None = None,
@@ -932,9 +928,6 @@ def write_tiled_label_tiff(
     fine_bounds: dict[int, tuple[int, int, int, int]] = {}
     for patch_index, mask in fine_output_masks.items():
         patch_index = int(patch_index)
-        patch_x_20x, patch_y_20x = map(
-            int, np.asarray(coordinates_20x, dtype=np.int64)[patch_index]
-        )
         patch_width_20x, patch_height_20x = map(
             int, np.asarray(patch_extents_20x, dtype=np.int64)[patch_index]
         )
@@ -988,7 +981,6 @@ def write_tiled_label_tiff(
                 candidate_values,
                 fine_probability_threshold,
                 background_value=background_output_value,
-                adaptive_thresholds=(fine_probability_thresholds_per_patch.get(patch_index) if fine_probability_thresholds_per_patch else None),
             ).astype(np.uint8)
         else:
             source = np.asarray(mask, dtype=np.int16)
