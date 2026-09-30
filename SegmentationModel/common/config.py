@@ -18,10 +18,6 @@ CONCH_ATTENTION_SIDE = CONCH_INPUT_SIZE // CONCH_PATCH_SIZE
 # CHANGE for SEG Pipeline: attention and tumor attribution now retain six
 # summaries after removing redundant concentration summaries.
 SPATIAL_SUMMARY_COUNT = 6
-# ``other`` is a thresholded coarse fallback, not a CONCH text target. It has
-# no text embedding or similarity column and can never be a fine candidate.
-OTHER_TARGET_NAME = "other"
-OTHER_COLOR = (255, 255, 255)
 ROUTING_MODES = (
     "none",
     "rule_based_manual",
@@ -59,8 +55,7 @@ def tissue_output_values(tissue_classes: Sequence[TissueClass]) -> tuple[int, ..
 class ModelConfig:
     """Architecture, checkpoint, routing, and visualization settings."""
 
-    conch_checkpoint: str = "checkpoints/conch/pytorch_model.bin"
-    routing_mode: str = "none"
+    conch_checkpoint: str = "checkpoints/CONCH/pytorch_model.bin"
     max_probability_upper_threshold: float | None = None
     max_probability_maximum_number: int | None = None
     attention_entropy_upper_threshold: float | None = None
@@ -73,7 +68,6 @@ class ModelConfig:
     maximum_number_for_fine_segmentation: int | None = None
     candidate_min_raw_probability: float = 0.0
     candidate_max_classes: int | None = None
-    fine_mask_output_scale: int = 2
 
 
 def _read_mapping(path: str | Path) -> dict[str, Any]:
@@ -167,11 +161,6 @@ def load_tissue_classes(path: str | Path) -> list[TissueClass]:
         color = record.get("color")
         if not name or name in seen:
             raise ConfigurationError(f"Invalid or duplicate tissue class: {name!r}")
-        if name.casefold() == OTHER_TARGET_NAME:
-            raise ConfigurationError(
-                "'other' is reserved as the low-confidence coarse fallback; remove it from "
-                "the target prompt set"
-            )
         if not isinstance(color, list) or len(color) != 3:
             raise ConfigurationError(f"Class {name!r} must have a three-value RGB color")
         rgb = tuple(int(value) for value in color)
@@ -204,12 +193,6 @@ def load_model_config(path: str | Path) -> ModelConfig:
     """Load model settings and reject incompatible architectural values."""
     values = _read_mapping(path)
     config = ModelConfig(**values)
-    if (
-        not isinstance(config.fine_mask_output_scale, int)
-        or isinstance(config.fine_mask_output_scale, bool)
-        or config.fine_mask_output_scale < 1
-    ):
-        raise ConfigurationError("fine_mask_output_scale must be a positive integer")
     if not 0 <= config.candidate_min_raw_probability <= 1:
         raise ConfigurationError(
             "candidate_min_raw_probability must be between zero and one"
@@ -220,10 +203,6 @@ def load_model_config(path: str | Path) -> ModelConfig:
     ):
         raise ConfigurationError(
             "candidate_max_classes must be a positive integer"
-        )
-    if config.routing_mode not in ROUTING_MODES:
-        raise ConfigurationError(
-            f"routing_mode must be one of {', '.join(ROUTING_MODES)}"
         )
     if (
         config.max_probability_upper_threshold is not None

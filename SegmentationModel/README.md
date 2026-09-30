@@ -192,8 +192,8 @@ token centers on the patch edges.
 
 Inference computes evidence only for the configured target classes. It does
 not encode or score the 13 auxiliary HistoSelect classes and does not write
-HistoSelect fields to inference HDF5 outputs. `other` is the only
-non-JSON coarse assignment.
+HistoSelect fields to inference HDF5 outputs. Every coarse tissue assignment
+comes from the configured prompt-set targets.
 
 ## Reading the implementation
 
