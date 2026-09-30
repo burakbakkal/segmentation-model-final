@@ -28,7 +28,6 @@ from ..common.models.vistapath import (
 )
 from ..common.models.vistapath_official_script import VistaPathOfficialScriptRunner
 from .routing import (
-    RoutingResult,
     normalized_softmax_probabilities_entropy,
     select_candidate_classes,
     select_manual_rule_patches,
@@ -54,7 +53,6 @@ class ParentInferenceResult:
     strength_attention_narrowness: np.ndarray
     strength_neighbor_disagreement: np.ndarray
     strength_high_softmax_entropy: np.ndarray
-    manual_metric_candidate: np.ndarray
     coarse_indices: np.ndarray
     routing_ranks: np.ndarray
     routed_indices: np.ndarray
@@ -80,7 +78,6 @@ class ParentInferenceResult:
     maximum_number_for_fine_segmentation: int | None
     manual_routing_maximum_count: int
     attention_summaries: np.ndarray
-    attention_available: np.ndarray
     coarse_segmentation_seconds: float
     fine_segmentation_seconds: float
     model_processing_seconds: float
@@ -254,7 +251,6 @@ class SelectiveWSISegmenter(nn.Module):
         synchronize()
         model_started = time.perf_counter()
         coarse_started = model_started
-        normal = torch.as_tensor(batch.image_embeddings, device=device, dtype=torch.float32)
         raw_projected = torch.as_tensor(
             batch.image_embeddings_projected, device=device, dtype=torch.float32
         )
@@ -404,7 +400,6 @@ class SelectiveWSISegmenter(nn.Module):
                 strength_high_softmax_entropy=(
                     manual_metrics.strength_high_softmax_entropy
                 ),
-                manual_metric_candidate=manual_metrics.routing.eligible,
                 coarse_indices=coarse.detach().cpu().numpy(),
                 routing_ranks=np.zeros(count, dtype=np.int64),
                 routed_indices=np.empty(0, dtype=np.int64),
@@ -448,24 +443,13 @@ class SelectiveWSISegmenter(nn.Module):
                     else 0
                 ),
                 attention_summaries=summary_np,
-                attention_available=available_np,
                 coarse_segmentation_seconds=coarse_seconds,
                 fine_segmentation_seconds=0.0,
                 model_processing_seconds=coarse_seconds,
             )
 
         count = len(batch.records)
-        if routing_mode == "fine_segmentation_only":
-            route = RoutingResult(
-                selected_indices=np.arange(count, dtype=np.int64),
-                eligible=np.ones(count, dtype=bool),
-                routing_ranks=np.zeros(count, dtype=np.int64),
-                maximum_count=count,
-            )
-        elif routing_mode == "rule_based_manual":
-            route = manual_metrics.routing
-        else:
-            route = manual_metrics.routing
+        route = manual_metrics.routing
 
         configured_target_names = [item.name for item in tissue_classes]
         raw_target_np = raw_target.detach().cpu().numpy()
@@ -557,7 +541,6 @@ class SelectiveWSISegmenter(nn.Module):
                             crop_batch_size=fine_batch_size,
                             trident_patch_reader=trident_patch_reader,
                             retain_images=retain_fine_patch_images,
-                            output_center_size=None,
                         )
                         fine_masks.update(batch_masks)
                         fine_patch_images.update(batch_images)
@@ -591,7 +574,6 @@ class SelectiveWSISegmenter(nn.Module):
                                             trident_patch_reader
                                         ),
                                         retain_images=retain_fine_patch_images,
-                                        output_center_size=None,
                                     )
                                 )
                                 fine_masks.update(one_masks)
@@ -648,7 +630,6 @@ class SelectiveWSISegmenter(nn.Module):
             strength_high_softmax_entropy=(
                 manual_metrics.strength_high_softmax_entropy
             ),
-            manual_metric_candidate=manual_metrics.routing.eligible,
             coarse_indices=coarse.detach().cpu().numpy(),
             routing_ranks=route.routing_ranks,
             routed_indices=route.selected_indices,
@@ -696,7 +677,6 @@ class SelectiveWSISegmenter(nn.Module):
                 else 0
             ),
             attention_summaries=summary_np,
-            attention_available=available_np,
             coarse_segmentation_seconds=coarse_seconds,
             fine_segmentation_seconds=fine_seconds,
             model_processing_seconds=model_seconds,
@@ -848,7 +828,6 @@ class SelectiveWSISegmenter(nn.Module):
             strength_attention_narrowness=zero_float.copy(),
             strength_neighbor_disagreement=zero_float.copy(),
             strength_high_softmax_entropy=zero_float.copy(),
-            manual_metric_candidate=false.copy(),
             coarse_indices=np.full(count, -1, dtype=np.int16),
             routing_ranks=zero_int.copy(),
             routed_indices=all_indices,
@@ -880,7 +859,6 @@ class SelectiveWSISegmenter(nn.Module):
             maximum_number_for_fine_segmentation=None,
             manual_routing_maximum_count=0,
             attention_summaries=np.empty((count, 0), dtype=np.float32),
-            attention_available=false.copy(),
             coarse_segmentation_seconds=0.0,
             fine_segmentation_seconds=fine_seconds,
             model_processing_seconds=fine_seconds,
@@ -899,7 +877,6 @@ class SelectiveWSISegmenter(nn.Module):
             Callable[[Sequence[PatchRecord]], list[Image.Image]] | None
         ) = None,
         retain_images: bool = False,
-        output_center_size: int | None = None,
     ) -> tuple[dict[int, np.ndarray], dict[int, Image.Image]]:
         """Segment candidates with pair-bounded official-style batching."""
         assert self.vistapath is not None
@@ -920,7 +897,6 @@ class SelectiveWSISegmenter(nn.Module):
             candidate_names,
             candidate_indices,
             crop_batch_size=crop_batch_size,
-            output_center_size=output_center_size,
             retain_images=retain_images,
         )
 
@@ -932,7 +908,6 @@ class SelectiveWSISegmenter(nn.Module):
         candidate_indices: list[np.ndarray],
         *,
         crop_batch_size: int,
-        output_center_size: int | None,
         retain_images: bool,
     ) -> tuple[dict[int, np.ndarray], dict[int, Image.Image]]:
         """Use official categorical masks and discard float32 maps after merging."""
@@ -966,20 +941,9 @@ class SelectiveWSISegmenter(nn.Module):
             exclusive = np.full(local_mask.shape, -1, dtype=np.int16)
             for local_value, target_index in enumerate(indices, start=1):
                 exclusive[local_mask == local_value] = int(target_index)
-            output_image = image
-            if output_center_size is not None:
-                size = int(output_center_size)
-                if size <= 0 or size > min(image.size):
-                    raise ValueError("VISTA-Path center output size does not fit crop")
-                left = (image.width - size) // 2
-                top = (image.height - size) // 2
-                exclusive = exclusive[top : top + size, left : left + size]
-                output_image = image.crop(
-                    (left, top, left + size, top + size)
-                )
             masks[patch_index] = exclusive
             if retain_images:
-                retained_images[patch_index] = output_image
+                retained_images[patch_index] = image
             # Release each prediction as soon as its final categorical mask and
             # thresholds have been transferred into pipeline-owned structures.
             predictions[position] = None
