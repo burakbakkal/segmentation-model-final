@@ -1092,7 +1092,6 @@ def command_infer(args: argparse.Namespace) -> int:
         clear_trident_dead_locks,
         discover_raw_wsis,
         finalize_trident_inference_run,
-        stable_wsi_identifier,
         start_trident_inference_run,
         trident_configuration_directory,
     )
@@ -1134,7 +1133,7 @@ def command_infer(args: argparse.Namespace) -> int:
         search_nested=args.search_nested,
         max_workers=args.max_workers,
     )
-    prompt_set_path, tissues, background_output_value = resolve_inference_targets(
+    prompt_set_path, _, _ = resolve_inference_targets(
         target_classes=args.target_classes,
         prompt_set_path=args.prompt_set_path,
         generated_prompt_path=(
