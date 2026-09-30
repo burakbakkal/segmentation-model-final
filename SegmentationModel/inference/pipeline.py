@@ -86,7 +86,6 @@ class ParentInferenceResult:
     maximum_percentage_for_fine_segmentation: float | None
     maximum_number_for_fine_segmentation: int | None
     manual_routing_maximum_count: int
-    flattened_attention: np.ndarray
     attention_summaries: np.ndarray
     attention_available: np.ndarray
     coarse_segmentation_seconds: float
@@ -326,7 +325,7 @@ class SelectiveWSISegmenter(nn.Module):
         raw_probability_entropy_np = normalized_softmax_probabilities_entropy(
             raw_target_probabilities.detach().cpu().numpy()
         )
-        flat_np, summary_np, available_np = summarize_attention_batch(
+        summary_np, available_np = summarize_attention_batch(
             batch.attention_maps, batch.attention_available
         )
         manual_metrics = select_manual_rule_patches(
@@ -476,7 +475,6 @@ class SelectiveWSISegmenter(nn.Module):
                     if routing_mode == "rule_based_manual"
                     else 0
                 ),
-                flattened_attention=flat_np,
                 attention_summaries=summary_np,
                 attention_available=available_np,
                 coarse_segmentation_seconds=coarse_seconds,
@@ -741,7 +739,6 @@ class SelectiveWSISegmenter(nn.Module):
                 if routing_mode == "rule_based_manual"
                 else 0
             ),
-            flattened_attention=flat_np,
             attention_summaries=summary_np,
             attention_available=available_np,
             coarse_segmentation_seconds=coarse_seconds,
@@ -941,7 +938,6 @@ class SelectiveWSISegmenter(nn.Module):
             maximum_percentage_for_fine_segmentation=None,
             maximum_number_for_fine_segmentation=None,
             manual_routing_maximum_count=0,
-            flattened_attention=np.empty((count, 0), dtype=np.float32),
             attention_summaries=np.empty((count, 0), dtype=np.float32),
             attention_available=false.copy(),
             coarse_segmentation_seconds=0.0,
