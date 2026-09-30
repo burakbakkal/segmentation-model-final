@@ -1584,10 +1584,9 @@ def configure_parser(infer: argparse.ArgumentParser) -> None:
             metavar="PIXELS",
             help=(
                 "Native square 20x crop size used by --fine-segmentation-only. "
-                "Defaults to 512, matching the paper's sampled training field; "
-                "224 tests the model at its native input resolution; 1024 matches "
-                "the official paper-era inference.py default. Every crop is "
-                "processed at the model's 224x224 input resolution."
+                "Defaults to 512, matching the current model input size; 224 and "
+                "1024 select smaller or larger source-context fields. Every crop "
+                "is processed at the current model's 512x512 input resolution."
             ),
         )
     infer.add_argument(

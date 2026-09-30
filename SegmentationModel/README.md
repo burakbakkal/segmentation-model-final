@@ -41,8 +41,8 @@ sha256sum /tmp/vistapath_current_checkpoints/pytorch_model.bin
 
 The current checkpoint is 530,927,319 bytes, SHA-256
 `d263cf07ab2ab37deaec54317cd462a5136b7c3807c155417dcfbe9c33e17f19`.
-The old paper-era source and checkpoint remain preserved separately; they are
-not compatible with the current backend and are no longer inference defaults.
+The final pipeline supports only the current Swin/Mask2Former source and
+checkpoint; the obsolete paper-era backend is not included.
 
 Relative checkpoint paths are resolved from the repository root.
 

@@ -16,10 +16,7 @@ from torch import nn
 
 VISTAPATH_MODEL_IMAGE_SIZE = 512
 VISTAPATH_SOURCE_CROP_SIZE_20X = 1024
-VISTAPATH_BOUNDING_BOX_SIZE_20X = 224
 VISTAPATH_FINE_OUTPUT_SIZE_20X = 224
-VISTAPATH_PAPER_CHECKPOINT_SIZE_BYTES = 670_498_094
-VISTAPATH_PAPER_PROBABILITY_THRESHOLD = 0.3
 
 
 def vistapath_otsu_thresholds(probabilities: np.ndarray) -> np.ndarray:
@@ -140,14 +137,12 @@ class VistaPathFineSegmenter(nn.Module):
         text_processor,
         image_processor,
         image_size: int = VISTAPATH_MODEL_IMAGE_SIZE,
-        bounding_box_size: int = VISTAPATH_BOUNDING_BOX_SIZE_20X,
     ):
         super().__init__()
         self.model = model
         self.text_processor = text_processor
         self.image_processor = image_processor
         self.image_size = int(image_size)
-        self.bounding_box_size = int(bounding_box_size)
         self._text_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
 
     @classmethod
@@ -201,7 +196,7 @@ class VistaPathFineSegmenter(nn.Module):
                     sys.modules[name] = module
         args = SimpleNamespace(checkpoint_file=str(checkpoint), num_queries=20,
                                m2f_image_size=512, tune_mode="freeze", d_model=512,
-                               nhead=8, num_layers=4, bbx_random=0)
+                               nhead=8, num_layers=4, bbx_random=1)
         official_model = helpers.load_model(args, torch.device(device))
         from transformers import AutoImageProcessor, CLIPProcessor
 
@@ -214,102 +209,6 @@ class VistaPathFineSegmenter(nn.Module):
         model = model.to(torch.device(device)).eval()
         model.checkpoint_path = str(checkpoint)
         model.backend_name = "vistapath_current_swin_mask2former"
-        return model
-
-    @classmethod
-    def from_paper_checkpoint(
-        cls,
-        repository: str | Path,
-        checkpoint: str | Path,
-        device: str | torch.device,
-    ) -> "VistaPathFineSegmenter":
-        """Load the official paper-era PLIP architecture and matching checkpoint."""
-        repository = Path(repository).expanduser().resolve()
-        checkpoint = Path(checkpoint).expanduser().resolve()
-        if not (repository / "models" / "backbones.py").is_file() or not (
-            repository / "segment_anything"
-        ).is_dir():
-            raise FileNotFoundError(
-                "The paper-era VISTA-Path source was not found at "
-                f"{repository}. Pin the repository to official commit cc423fa."
-            )
-        if not checkpoint.is_file():
-            raise FileNotFoundError(f"VISTA-Path checkpoint was not found: {checkpoint}")
-        if checkpoint.stat().st_size < 1024 and checkpoint.read_bytes().startswith(
-            b"version https://git-lfs.github.com/spec/v1"
-        ):
-            raise RuntimeError(
-                f"VISTA-Path checkpoint is only a Git LFS pointer: {checkpoint}. "
-                "Run 'git lfs pull' at official commit cc423fa or download that "
-                "commit's GitHub media object before inference."
-            )
-        if checkpoint.stat().st_size != VISTAPATH_PAPER_CHECKPOINT_SIZE_BYTES:
-            raise RuntimeError(
-                "VISTA-Path checkpoint does not match the PDF architecture: "
-                f"expected {VISTAPATH_PAPER_CHECKPOINT_SIZE_BYTES} bytes but found "
-                f"{checkpoint.stat().st_size}. Download the checkpoint from official "
-                "commit cc423fa; the newer Swin/Mask2Former checkpoint is incompatible."
-            )
-        repository_text = str(repository)
-        # VISTA-Path uses top-level imports such as ``models.backbones``.
-        # Place its repository first even when it was already present later in
-        # sys.path, avoiding an unrelated top-level ``models`` package.
-        if repository_text in sys.path:
-            sys.path.remove(repository_text)
-        sys.path.insert(0, repository_text)
-        from models.backbones import CustomSegmentationModel  # type: ignore
-        from transformers import CLIPProcessor
-
-        image_size = 224
-        base_model_name = "vinid/plip"
-        official_core = CustomSegmentationModel(
-            base_model_name,
-            d_model=512,
-            nhead=8,
-            num_layers=4,
-            bbx_random=1,
-        )
-
-        # The released state dictionary was saved from the paper repository's
-        # trivial ``SegWrapper``, whose sole submodule is named ``model``.
-        # Recreate that exact key namespace while calling the official core.
-        class PaperCheckpointWrapper(nn.Module):
-            def __init__(self, model: nn.Module):
-                super().__init__()
-                self.model = model
-
-            def forward(
-                self,
-                pixel_values,
-                input_ids,
-                attention_mask,
-                labels=None,
-                box=None,
-            ):
-                logits, _ = self.model(
-                    pixel_values,
-                    input_ids,
-                    attention_mask,
-                    box,
-                )
-                return {"logits": logits, "loss": None}
-
-        official_model = PaperCheckpointWrapper(official_core)
-        state_dict = torch.load(
-            checkpoint,
-            map_location=torch.device(device),
-            weights_only=True,
-        )
-        official_model.load_state_dict(state_dict, strict=True)
-        processor = CLIPProcessor.from_pretrained(base_model_name)
-        model = cls(
-            official_model,
-            processor,
-            processor,
-            image_size=image_size,
-            bounding_box_size=320,
-        ).to(torch.device(device)).eval()
-        model.checkpoint_path = str(checkpoint)
         return model
 
     def train(self, mode: bool = True):
@@ -346,7 +245,6 @@ class VistaPathFineSegmenter(nn.Module):
         candidate_names: Sequence[Sequence[str]],
         *,
         batch_size: int,
-        use_bounding_box: bool = True,
     ) -> list[torch.Tensor]:
         """Return one ordered ``[K,H,W]`` foreground tensor per image.
 
@@ -363,12 +261,6 @@ class VistaPathFineSegmenter(nn.Module):
         if batch_size <= 0:
             raise ValueError("VISTA-Path batch_size must be positive")
 
-        # The released core uses ``bbx_random`` as the probability of
-        # discarding a supplied box. No-box inference also passes box=None,
-        # selecting the model's learned no-box embedding directly.
-        core_model = getattr(self.model, "model", None)
-        if core_model is not None and hasattr(core_model, "bbx_random"):
-            core_model.bbx_random = 0 if use_bounding_box else 1
         counts = [len(names) for names in candidate_names]
         if any(count < 1 for count in counts):
             raise ValueError(
@@ -403,36 +295,12 @@ class VistaPathFineSegmenter(nn.Module):
             )["pixel_values"].to(device)
             input_ids, attention_mask = self._tokenize_text(names, device)
 
-            boxes = None
-            if use_bounding_box:
-                box_rows = []
-                for image_index in pair_image_indices[pair_start:pair_stop]:
-                    width, height = images[image_index].size
-                    box_width = min(self.bounding_box_size, width)
-                    box_height = min(self.bounding_box_size, height)
-                    left = (width - box_width) // 2
-                    top = (height - box_height) // 2
-                    right = left + box_width
-                    bottom = top + box_height
-                    box_rows.append(
-                        [
-                            left * self.image_size / width,
-                            top * self.image_size / height,
-                            right * self.image_size / width,
-                            bottom * self.image_size / height,
-                        ]
-                    )
-                boxes = torch.as_tensor(
-                    box_rows,
-                    dtype=torch.float32,
-                    device=device,
-                )
             outputs = self.model(
                 pixels,
                 input_ids,
                 attention_mask,
                 labels=None,
-                box=boxes,
+                box=None,
             )
             probabilities = torch.softmax(outputs["logits"].float(), dim=1)[:, 1]
             if not torch.isfinite(probabilities).all():
@@ -451,7 +319,7 @@ class VistaPathFineSegmenter(nn.Module):
                     device="cpu",
                 )
             flattened_probabilities[pair_start:pair_stop].copy_(probabilities_cpu)
-            del pixels, input_ids, attention_mask, boxes, outputs, probabilities
+            del pixels, input_ids, attention_mask, outputs, probabilities
             del probabilities_cpu
             pair_start = pair_stop
 
@@ -514,7 +382,6 @@ class VistaPathFineSegmenter(nn.Module):
             [images[index] for index in active_indices],
             [candidate_names[index] for index in active_indices],
             batch_size=batch_size,
-            use_bounding_box=False,
         ) if active_indices else []
         probabilities_by_index = dict(zip(active_indices, active_probabilities))
         predictions: list[OfficialPatchPrediction] = []
