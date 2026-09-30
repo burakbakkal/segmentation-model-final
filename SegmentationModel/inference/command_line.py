@@ -12,13 +12,10 @@ from ..common.config import (
     load_model_config,
 )
 from ..common.errors import ConfigurationError
-from .routing import SpecialFineSegmentationRule
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 REPOSITORY_ROOT = PROJECT_ROOT.parent
-
-DEFAULT_SPECIAL_ROUTING_RULE_MAXIMUM_NUMBER = 1000
 
 DEFAULT_VISTAPATH_CHECKPOINT = (
     "/tmp/vistapath_current_checkpoints/pytorch_model.bin"
@@ -49,9 +46,7 @@ The `routing_configurations` object contains:
 | `fine_segmentation_limit_for_percentage_of_patches` | Optional overall general-routing cap expressed as a fraction of retained patches. |
 | `fine_segmentation_limit_for_number_of_patches` | Optional overall general-routing cap expressed as an absolute patch count. |
 
-A JSON `null` threshold means that rule was not enabled. Special-rule details
-are stored in each per-WSI HDF5 because their selected classes and outcomes are
-part of the auditable WSI result.
+A JSON `null` threshold means that rule was not enabled.
 
 ## Candidate selection
 
@@ -60,9 +55,6 @@ part of the auditable WSI result.
 | `candidate_fine_segmentation_class_min_softmax_probability` | Minimum raw target-class probability required for ordinary fine-segmentation candidate selection. |
 | `max_number_of_candidate_classes_for_fine_segmentation` | Maximum ordinary candidate classes fine segmented for one routed patch. |
 | `fine_segmentation_empty_area_label` | Empty-pixel policy: the routed patch's raw CONCH label in hybrid inference, the largest-predicted-area class in fine-only inference, or an explicitly configured fixed output-mask label. |
-
-Special rules may force their configured target class independently of the
-ordinary candidate probability threshold.
 
 ## Input, tiling and encoder configuration
 
@@ -97,39 +89,6 @@ def _write_run_metadata_readme(metadata_directory: Path) -> Path:
     temporary.replace(path)
     return path
 
-class _StartSpecialFineSegmentationRule(argparse.Action):
-    """Start one repeatable special routing rule in command-line order."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        rules = list(getattr(namespace, self.dest, None) or [])
-        rules.append({"target_class": values})
-        setattr(namespace, self.dest, rules)
-
-class _SetSpecialFineSegmentationRuleField(argparse.Action):
-    """Set one optional bound on the most recently declared special rule."""
-
-    def __init__(self, *args, rule_field: str, **kwargs):
-        self.rule_field = rule_field
-        super().__init__(*args, **kwargs)
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        destination = "special_rule_for_fine_segmentation"
-        rules = list(getattr(namespace, destination, None) or [])
-        if not rules:
-            parser.error(
-                f"{option_string} must follow "
-                "--special-rule-for-fine-segmentation TARGET_CLASS"
-            )
-        current = dict(rules[-1])
-        if self.rule_field in current:
-            parser.error(
-                f"{option_string} was supplied more than once for the same "
-                "special fine-segmentation rule"
-            )
-        current[self.rule_field] = values
-        rules[-1] = current
-        setattr(namespace, destination, rules)
-
 def _probability(value: str) -> float:
     """Parse a user-supplied probability in the inclusive interval [0, 1]."""
     try:
@@ -158,36 +117,6 @@ def _rgb_color(value: str) -> tuple[int, int, int]:
             "RGB color channels must be between 0 and 255"
         )
     return color
-
-def _cosine_similarity(value: str) -> float:
-    """Parse a cosine similarity in the inclusive interval [-1, 1]."""
-    try:
-        similarity = float(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(
-            "cosine similarity must be a number"
-        ) from error
-    if not -1 <= similarity <= 1:
-        raise argparse.ArgumentTypeError(
-            "cosine similarity must be between minus one and one"
-        )
-    return similarity
-
-def _nonnegative_integer_or_unlimited(value: str) -> int | None:
-    """Parse a non-negative cap or an explicit unlimited sentinel."""
-    if value.strip().casefold() in {"unlimited", "none"}:
-        return None
-    try:
-        maximum = int(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(
-            "maximum number must be a non-negative integer or 'unlimited'"
-        ) from error
-    if maximum < 0:
-        raise argparse.ArgumentTypeError(
-            "maximum number must be non-negative"
-        )
-    return maximum
 
 def _resolve_tif_mask_outputs(values: list[str] | None) -> tuple[str, ...]:
     """Accept 20x, 40x, or both (including one quoted ``"20x 40x"`` token)."""
@@ -243,149 +172,14 @@ def _resolve_routing_rule_arguments(
 
 def _resolve_inference_routing_mode(
     manual_thresholds: tuple[float | int | None, ...],
-    special_rules_requested: bool = False,
 ) -> str:
     """Activate rule-based routing only when a rule is explicitly requested."""
-    manual_requested = any(value is not None for value in manual_thresholds)
     return (
         "rule_based_manual"
-        if manual_requested or special_rules_requested
+        if any(value is not None for value in manual_thresholds)
         else "none"
     )
 
-
-def _resolve_special_fine_segmentation_rules(
-    values: list[dict[str, object]] | None,
-    configured_target_names: list[str],
-) -> tuple[SpecialFineSegmentationRule, ...]:
-    """Validate repeatable class-specific intersections of optional bounds."""
-    if not values:
-        return ()
-    class_lookup = {
-        name.replace("_", " ").strip().casefold(): name
-        for name in configured_target_names
-    }
-    probability_fields = (
-        "minimum_target_softmax_probability",
-        "maximum_target_softmax_probability",
-        "minimum_attention_normalized_entropy",
-        "maximum_attention_normalized_entropy",
-        "minimum_softmax_probabilities_normalized_entropy",
-        "maximum_softmax_probabilities_normalized_entropy",
-    )
-    cosine_fields = (
-        "minimum_target_cosine_similarity",
-        "maximum_target_cosine_similarity",
-    )
-    integer_fields = (
-        "minimum_disagreeing_neighbors",
-        "maximum_disagreeing_neighbors",
-    )
-    result: list[SpecialFineSegmentationRule] = []
-    for raw_rule in values:
-        raw_name = str(raw_rule["target_class"])
-        normalized_name = raw_name.replace("_", " ").strip().casefold()
-        if normalized_name not in class_lookup:
-            raise ValueError(
-                f"Unknown special fine-segmentation class {raw_name!r}; "
-                f"configured classes are {configured_target_names}"
-            )
-        resolved: dict[str, object] = {
-            "target_class": class_lookup[normalized_name]
-        }
-        for field in cosine_fields:
-            if field not in raw_rule:
-                continue
-            try:
-                value = float(raw_rule[field])
-            except (TypeError, ValueError) as error:
-                raise ValueError(
-                    f"Special-rule {field} must be a number"
-                ) from error
-            if not -1 <= value <= 1:
-                raise ValueError(
-                    f"Special-rule {field} must be between minus one and one"
-                )
-            resolved[field] = value
-        for field in probability_fields:
-            if field not in raw_rule:
-                continue
-            try:
-                value = float(raw_rule[field])
-            except (TypeError, ValueError) as error:
-                raise ValueError(
-                    f"Special-rule {field} must be a number"
-                ) from error
-            if not 0 <= value <= 1:
-                raise ValueError(
-                    f"Special-rule {field} must be between zero and one"
-                )
-            resolved[field] = value
-        for field in integer_fields:
-            if field not in raw_rule:
-                continue
-            try:
-                value = int(str(raw_rule[field]))
-            except ValueError as error:
-                raise ValueError(
-                    f"Special-rule {field} must be an integer"
-                ) from error
-            if not 0 <= value <= 8:
-                raise ValueError(
-                    f"Special-rule {field} must be between zero and eight"
-                )
-            resolved[field] = value
-        raw_maximum = raw_rule.get(
-            "maximum_number",
-            DEFAULT_SPECIAL_ROUTING_RULE_MAXIMUM_NUMBER,
-        )
-        if raw_maximum is None:
-            maximum_number = None
-        else:
-            try:
-                maximum_number = int(str(raw_maximum))
-            except ValueError as error:
-                raise ValueError(
-                    "Special-rule maximum number must be an integer or unlimited"
-                ) from error
-        if maximum_number is not None and maximum_number < 0:
-            raise ValueError("Special-rule maximum number must be non-negative")
-        resolved["maximum_number"] = maximum_number
-        for label, lower_field, upper_field in (
-            (
-                "target cosine similarity",
-                "minimum_target_cosine_similarity",
-                "maximum_target_cosine_similarity",
-            ),
-            (
-                "target softmax probability",
-                "minimum_target_softmax_probability",
-                "maximum_target_softmax_probability",
-            ),
-            (
-                "attention entropy",
-                "minimum_attention_normalized_entropy",
-                "maximum_attention_normalized_entropy",
-            ),
-            (
-                "neighbor disagreement",
-                "minimum_disagreeing_neighbors",
-                "maximum_disagreeing_neighbors",
-            ),
-            (
-                "softmax probability entropy",
-                "minimum_softmax_probabilities_normalized_entropy",
-                "maximum_softmax_probabilities_normalized_entropy",
-            ),
-        ):
-            lower = resolved.get(lower_field)
-            upper = resolved.get(upper_field)
-            if lower is not None and upper is not None and lower > upper:
-                raise ValueError(
-                    f"Special-rule {label} bounds must satisfy min <= max"
-                )
-        result.append(SpecialFineSegmentationRule(**resolved))
-    return tuple(result)
 
 def _add_candidate_probability_argument(parser: argparse.ArgumentParser) -> None:
     """Expose the fine-candidate probability floor on relevant commands."""

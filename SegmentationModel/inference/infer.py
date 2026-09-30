@@ -2,7 +2,7 @@
 
 The :command:`python -m SegmentationModel.inference.infer` module coordinates modified TRIDENT
 tissue detection and tiling, frozen CONCH-v1 evidence,
-general/special/automatic routing, and current
+general rule-based routing, and current
 VISTA-Path fine segmentation. It supports one device or WSI-level
 multiprocessing across a supplied GPU list; a WSI is never split across workers.
 
@@ -28,20 +28,15 @@ from ..common.utils.reproducibility import write_json_atomic
 from .command_line import (
     DEFAULT_VISTAPATH_CHECKPOINT,
     REPOSITORY_ROOT,
-    _SetSpecialFineSegmentationRuleField,
-    _StartSpecialFineSegmentationRule,
     _add_candidate_count_argument,
     _add_candidate_probability_argument,
     _candidate_class_count,
     _candidate_probability,
-    _cosine_similarity,
     _maximum_candidate_classes,
-    _nonnegative_integer_or_unlimited,
     _positive_integer,
     _probability,
     _resolve_inference_routing_mode,
     _resolve_routing_rule_arguments,
-    _resolve_special_fine_segmentation_rules,
     _resolve_tif_mask_outputs,
     _rgb_color,
     _write_run_metadata_readme,
@@ -320,12 +315,6 @@ def _command_infer_single(args: argparse.Namespace) -> int:
         f"magnifications={list(tif_mask_outputs)}",
         flush=True,
     )
-    special_rules_for_fine_segmentation = (
-        _resolve_special_fine_segmentation_rules(
-            args.special_rule_for_fine_segmentation,
-            list(target_names(tissues)),
-        )
-    )
     model_cfg = load_inference_model_config(args)
     candidate_min_probability = _candidate_probability(args, model_cfg)
     candidate_max_classes = _maximum_candidate_classes(
@@ -401,10 +390,7 @@ def _command_infer_single(args: argparse.Namespace) -> int:
         softmax_probabilities_entropy_lower_threshold,
         (float(args.target_class_probability_lower_threshold[1]) if args.target_class_probability_lower_threshold else None),
     )
-    routing_mode = _resolve_inference_routing_mode(
-        manual_thresholds,
-        bool(special_rules_for_fine_segmentation),
-    )
+    routing_mode = _resolve_inference_routing_mode(manual_thresholds)
     target_class_probability_rule = None
     if args.target_class_probability_lower_threshold:
         rule_name, rule_value = args.target_class_probability_lower_threshold
@@ -422,8 +408,7 @@ def _command_infer_single(args: argparse.Namespace) -> int:
     if args.fine_segmentation_only:
         if routing_mode != "none":
             raise ValueError(
-                "--fine-segmentation-only cannot be combined with automatic, "
-                "manual, or special-rule routing"
+                "--fine-segmentation-only cannot be combined with manual routing"
             )
         if (
             args.candidate_min_raw_probability is not None
@@ -511,50 +496,6 @@ def _command_infer_single(args: argparse.Namespace) -> int:
         ),
         flush=True,
     )
-    if special_rules_for_fine_segmentation:
-        print(
-            "Special fine-segmentation rules: "
-            + json.dumps(
-                [
-                    {
-                        "target_class": rule.target_class,
-                        "minimum_target_cosine_similarity": (
-                            rule.minimum_target_cosine_similarity
-                        ),
-                        "maximum_target_cosine_similarity": (
-                            rule.maximum_target_cosine_similarity
-                        ),
-                        "minimum_target_softmax_probability": (
-                            rule.minimum_target_softmax_probability
-                        ),
-                        "maximum_target_softmax_probability": (
-                            rule.maximum_target_softmax_probability
-                        ),
-                        "minimum_attention_normalized_entropy": (
-                            rule.minimum_attention_normalized_entropy
-                        ),
-                        "maximum_attention_normalized_entropy": (
-                            rule.maximum_attention_normalized_entropy
-                        ),
-                        "minimum_disagreeing_neighbors": (
-                            rule.minimum_disagreeing_neighbors
-                        ),
-                        "maximum_disagreeing_neighbors": (
-                            rule.maximum_disagreeing_neighbors
-                        ),
-                        "minimum_softmax_probabilities_normalized_entropy": (
-                            rule.minimum_softmax_probabilities_normalized_entropy
-                        ),
-                        "maximum_softmax_probabilities_normalized_entropy": (
-                            rule.maximum_softmax_probabilities_normalized_entropy
-                        ),
-                        "maximum_number": rule.maximum_number,
-                    }
-                    for rule in special_rules_for_fine_segmentation
-                ]
-            ),
-            flush=True,
-        )
     if not args.coarse_segmentation_only and routing_mode != "none":
         print(
             "Fine segmentation: VISTA-Path "
@@ -856,9 +797,6 @@ def _command_infer_single(args: argparse.Namespace) -> int:
                 ),
                 fine_segmentation_empty_area_use_largest_predicted_area=(
                     fine_segmentation_empty_area_use_largest_predicted_area
-                ),
-                special_rules_for_fine_segmentation=(
-                    special_rules_for_fine_segmentation
                 ),
                 retain_fine_patch_images=(
                     args.keep_images_and_masks_of_fine_segmented_patches
@@ -1715,128 +1653,6 @@ def configure_parser(infer: argparse.ArgumentParser) -> None:
             "--target-class-probability-lower-threshold", nargs=2,
             metavar=("CLASS", "PROBABILITY"),
             help="General routing condition: this class's raw CONCH softmax >= PROBABILITY. Combines with general rules and shares their overall cap.",
-        )
-    infer.add_argument(
-            "--special-rule-for-fine-segmentation",
-            "--special_rule_for_fine_segmentation",
-            dest="special_rule_for_fine_segmentation",
-            action=_StartSpecialFineSegmentationRule,
-            metavar="TARGET_CLASS",
-            help=(
-                "Start a repeatable class-specific fine-segmentation routing rule. "
-                "Add any optional special-rule bounds below; supplied bounds are "
-                "intersected inclusively. The named class is forced into selected "
-                "patches' VISTA-Path prompts."
-            ),
-        )
-    def add_special_rule_field(*names, field, value_type, metavar, help):
-            infer.add_argument(
-                *names,
-                dest=f"special_rule_field_{field}",
-                action=_SetSpecialFineSegmentationRuleField,
-                rule_field=field,
-                type=value_type,
-                metavar=metavar,
-                help=help,
-            )
-    add_special_rule_field(
-            "--min-cosine-similarity-of-target-class",
-            "-min-cosine-similarity-of-target-class",
-            "-min_cosine_similarity_of_target_class",
-            field="minimum_target_cosine_similarity",
-            value_type=_cosine_similarity,
-            metavar="SIMILARITY",
-            help="Inclusive lower raw-CONCH cosine-similarity bound for the rule class.",
-        )
-    add_special_rule_field(
-            "--max-cosine-similarity-of-target-class",
-            "-max-cosine-similarity-of-target-class",
-            "-max_cosine_similarity_of_target_class",
-            field="maximum_target_cosine_similarity",
-            value_type=_cosine_similarity,
-            metavar="SIMILARITY",
-            help="Inclusive upper raw-CONCH cosine-similarity bound for the rule class.",
-        )
-    add_special_rule_field(
-            "--min-softmax-probability-of-target-class",
-            "--min-softmax-probability",
-            "-min_softmax_probability_of_target_class",
-            "-min_softmax_probability",
-            field="minimum_target_softmax_probability",
-            value_type=_probability,
-            metavar="PROBABILITY",
-            help="Inclusive lower raw-CONCH probability bound for the rule class.",
-        )
-    add_special_rule_field(
-            "--max-softmax-probability-of-target-class",
-            "--max-softmax-probability",
-            "-max_softmax_probability_of_target_class",
-            "-max_softmax_probability",
-            field="maximum_target_softmax_probability",
-            value_type=_probability,
-            metavar="PROBABILITY",
-            help="Inclusive upper raw-CONCH probability bound for the rule class.",
-        )
-    add_special_rule_field(
-            "--min-attention-entropy",
-            "-min_attention_entropy",
-            field="minimum_attention_normalized_entropy",
-            value_type=_probability,
-            metavar="ENTROPY",
-            help="Inclusive lower normalized CONCH-attention entropy bound.",
-        )
-    add_special_rule_field(
-            "--max-attention-entropy",
-            "-max_attention_entropy",
-            field="maximum_attention_normalized_entropy",
-            value_type=_probability,
-            metavar="ENTROPY",
-            help="Inclusive upper normalized CONCH-attention entropy bound.",
-        )
-    add_special_rule_field(
-            "--min-neighbor-disagreement",
-            "-min_neighbor_disagreement",
-            "-min_neighbor_disagrement",
-            field="minimum_disagreeing_neighbors",
-            value_type=int,
-            metavar="COUNT",
-            help="Inclusive lower bound on disagreeing neighbors (0 through 8).",
-        )
-    add_special_rule_field(
-            "--max-neighbor-disagreement",
-            "-max_neighbor_disagreement",
-            "-max_neighbor_disagrement",
-            field="maximum_disagreeing_neighbors",
-            value_type=int,
-            metavar="COUNT",
-            help="Inclusive upper bound on disagreeing neighbors (0 through 8).",
-        )
-    add_special_rule_field(
-            "--min-softmax-probability-entropy",
-            "-min_softmax_probability_entropy",
-            field="minimum_softmax_probabilities_normalized_entropy",
-            value_type=_probability,
-            metavar="ENTROPY",
-            help="Inclusive lower normalized target-softmax entropy bound.",
-        )
-    add_special_rule_field(
-            "--max-softmax-probability-entropy",
-            "-max_softmax_probability_entropy",
-            field="maximum_softmax_probabilities_normalized_entropy",
-            value_type=_probability,
-            metavar="ENTROPY",
-            help="Inclusive upper normalized target-softmax entropy bound.",
-        )
-    add_special_rule_field(
-            "--max-number-of-selected-patches-with-this-rule",
-            "-max_number_of_selected_patches_with_this_rule",
-            field="maximum_number",
-            value_type=_nonnegative_integer_or_unlimited,
-            metavar="COUNT",
-            help=(
-                "Per-WSI sequential cap for the current special rule (default: 1000); "
-                "use 'unlimited' to disable the cap."
-            ),
         )
     _add_candidate_probability_argument(infer)
     _add_candidate_count_argument(infer)

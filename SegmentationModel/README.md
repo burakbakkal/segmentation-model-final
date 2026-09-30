@@ -237,14 +237,10 @@ Fine routing is opt-in:
 - `rule_based_manual` uses any enabled
   combination of uncertainty, narrow-attention, neighbor-disagreement, and
   target-softmax-entropy rules, then applies the optional manual per-WSI limits.
-- With neither a general threshold nor a special rule,
-  routing is `none` and no patch is sent to VISTA-Path.
-- Repeatable `--special-rule-for-fine-segmentation` rules independently route
-  patches using the intersection of any supplied class-probability, attention-
-  entropy, neighbor-disagreement, and target-softmax-entropy bounds. The named
-  class is forced into VISTA-Path's prompt candidates.
+- With no general threshold, routing is `none` and no patch is sent to
+  VISTA-Path.
 
-For deterministic routing, select one or more general or special rules:
+For deterministic routing, select one or more general rules:
 
 General rules use ``union`` by default, preserving their independent per-rule
 caps. To require every enabled general rule, add
@@ -253,52 +249,7 @@ the uncapped threshold matches first and uses only the optional overall
 ``--maximum-percentage-for-fine-segmentation`` and
 ``--maximum-number-for-fine-segmentation`` limits.
 
-A class-specific special rule starts with its target class, followed by any
-subset of optional inclusive lower and upper bounds:
-
-```bash
-python -m SegmentationModel.inference.infer \
-  --patch_encoder_ckpt_path /path/to/conch/pytorch_model.bin \
-  --target-classes "normal tissue" "tumor" \
-  --visualization_colors_of_classes 0,255,0 255,0,0 \
-  --special-rule-for-fine-segmentation "tumor" \
-  --min-cosine-similarity-of-target-class 0.10 \
-  --max-softmax-probability-of-target-class 0.25 \
-  --max-attention-entropy 0.5 \
-  --min-neighbor-disagreement 3 \
-  --max-number-of-selected-patches-with-this-rule 100 \
-  --job_dir SegmentationModel/output/trident_processed_special
-```
-
-This routes the intersection of patches whose raw-CONCH `tumor` cosine
-similarity is at least 0.10, raw-CONCH `tumor` probability is at most 0.25,
-normalized CONCH-attention entropy is at most 0.5, and number of disagreeing
-neighbors is at least 3. It keeps the first 100 matching rows in
-each WSI's stored patch order and guarantees that `tumor` is sent to VISTA-Path
-for those patches. Omitted bounds are ignored. The available bound options are
-`--min-cosine-similarity-of-target-class`,
-`--max-cosine-similarity-of-target-class`,
-`--min-softmax-probability-of-target-class`,
-`--max-softmax-probability-of-target-class`, `--min-attention-entropy`,
-`--max-attention-entropy`, `--min-neighbor-disagreement`,
-`--max-neighbor-disagreement`, `--min-softmax-probability-entropy`, and
-`--max-softmax-probability-entropy`. Repeat the rule-start option for additional
-class-specific intersections. Special-rule
-selections are unioned with automatic or ordinary manual routing. By default,
-the fine-stage probability floor is 0 and the class cap covers all configured
-targets, so every routed crop receives every configured target prompt, including
-crops selected only by a special rule. A positive
-`--candidate-min-softmax-probability` or a smaller `--candidate-max-classes`
-can restrict ordinary candidates; matched special-rule classes remain forced.
-Per-patch decisions,
-forced class names, configured rules, and per-rule selected counts are stored
-in the final HDF5 outputs.
-
-The per-WSI cap defaults to 1,000. Set
-`--max-number-of-selected-patches-with-this-rule unlimited` to retain every
-matching patch for that rule.
-
-The ordinary manual rules are:
+The general manual rules are:
 
 1. **Uncertainty:** maximum raw target softmax probability is less than or
    equal to the user-configurable `max_probability_upper_threshold`. The
@@ -350,11 +301,7 @@ The final inference HDF5 stores this general-routing priority as
 `routing_rank`: `0` means the patch is not a general-routing candidate, `1` is
 the highest-priority general-routing candidate, and larger positive integers
 indicate progressively lower priority. It is an ordinal rank, not a
-probability or normalized score. Special rules are independent: their patches
-bypass the general overall cap and do not participate in or alter
-`routing_rank`. A special-rule-only patch therefore has `routing_rank = 0` and
-is identified by `indices_of_patches_routed_by_special_rules` plus
-`target_classes_of_special_rules_that_routed_this_patch`.
+probability or normalized score.
 
 `maximum_percentage_for_fine_segmentation` and
 `maximum_number_for_fine_segmentation` are both optional. The percentage limit

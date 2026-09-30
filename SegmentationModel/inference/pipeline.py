@@ -34,11 +34,9 @@ from ..common.models.vistapath import (
 from ..common.models.vistapath_official_script import VistaPathOfficialScriptRunner
 from .routing import (
     RoutingResult,
-    SpecialFineSegmentationRule,
     normalized_softmax_probabilities_entropy,
     select_candidate_classes,
     select_manual_rule_patches,
-    select_special_fine_segmentation_patches,
 )
 
 
@@ -66,10 +64,6 @@ class ParentInferenceResult:
     routing_ranks: np.ndarray
     routed_indices: np.ndarray
     indices_of_patches_routed_by_general_rules: np.ndarray
-    special_rule_candidate: np.ndarray
-    special_rule_candidate_names: list[list[str]]
-    special_rules_for_fine_segmentation: tuple[SpecialFineSegmentationRule, ...]
-    special_rule_selected_counts: tuple[int, ...]
     candidate_names: list[list[str]]
     candidate_indices: list[np.ndarray]
     fine_masks: dict[int, np.ndarray]
@@ -144,9 +138,6 @@ class SelectiveWSISegmenter(nn.Module):
         vistapath_probability_threshold: float | None = None,
         fine_segmentation_empty_area_use_highest_probability: bool = False,
         fine_segmentation_empty_area_use_largest_predicted_area: bool = True,
-        special_rules_for_fine_segmentation: Sequence[
-            SpecialFineSegmentationRule
-        ] = (),
         retain_fine_patch_images: bool = False,
         coarse_only: bool = False,
         fine_segmentation_only: bool = False,
@@ -219,21 +210,6 @@ class SelectiveWSISegmenter(nn.Module):
                 ),
                 retain_images=retain_fine_patch_images,
             )
-        special_rules = tuple(special_rules_for_fine_segmentation)
-        configured_target_names = [item.name for item in tissue_classes]
-        for rule in special_rules:
-            if rule.target_class not in configured_target_names:
-                raise ValueError(
-                    f"Unknown special-rule target class: {rule.target_class!r}"
-                )
-            if rule.maximum_number is not None and (
-                isinstance(rule.maximum_number, bool)
-                or not isinstance(rule.maximum_number, (int, np.integer))
-                or rule.maximum_number < 0
-            ):
-                raise ValueError(
-                    "Special-rule maximum number must be a non-negative integer"
-                )
         if (
             max_probability_upper_threshold is not None
             and not 0 <= max_probability_upper_threshold <= 1
@@ -376,7 +352,7 @@ class SelectiveWSISegmenter(nn.Module):
                     patch_size=1,
                     group_ids=batch.neighbor_group_ids(),
                 )
-                if routing_mode == "rule_based_manual" or special_rules
+                if routing_mode == "rule_based_manual"
                 else [{} for _ in batch.records]
             ),
             max_probability_upper_threshold=(
@@ -472,10 +448,6 @@ class SelectiveWSISegmenter(nn.Module):
                 indices_of_patches_routed_by_general_rules=np.empty(
                     0, dtype=np.int64
                 ),
-                special_rule_candidate=np.zeros(count, dtype=bool),
-                special_rule_candidate_names=[[] for _ in range(count)],
-                special_rules_for_fine_segmentation=special_rules,
-                special_rule_selected_counts=tuple(0 for _ in special_rules),
                 candidate_names=[[] for _ in range(count)],
                 candidate_indices=[np.empty(0, dtype=np.int64) for _ in range(count)],
                 fine_masks={},
@@ -541,75 +513,26 @@ class SelectiveWSISegmenter(nn.Module):
         raw_target_probability_np = (
             raw_target_probabilities.detach().cpu().numpy()
         )
-        base_routed_indices = (
-            np.empty(0, dtype=np.int64)
-            if fine_segmentation_only
-            else np.asarray(route.selected_indices, dtype=np.int64)
+        base_routed_indices = np.asarray(
+            route.selected_indices, dtype=np.int64
         )
-        special_routing = select_special_fine_segmentation_patches(
-            raw_target_np,
-            raw_target_probability_np,
-            summary_np[:, 0],
-            manual_metrics.number_of_disagreeing_neighbors,
-            raw_probability_entropy_np,
-            configured_target_names,
-            special_rules,
-            attention_available=available_np,
-        )
-        combined_selected_indices = (
-            np.arange(count, dtype=np.int64)
-            if fine_segmentation_only
-            else np.union1d(
-                base_routed_indices, special_routing.selected_indices
-            ).astype(np.int64)
-        )
-        combined_eligible = (
-            np.ones(count, dtype=bool)
-            if fine_segmentation_only
-            else np.asarray(route.eligible, dtype=bool) | special_routing.eligible
-        )
-        # Special rules bypass the general-router cap and do not participate
-        # in its ranking. A special-only patch therefore keeps routing_rank 0.
-        general_routing_ranks = np.asarray(
-            route.routing_ranks,
-            dtype=np.int64,
-        ).copy()
-        route = RoutingResult(
-            selected_indices=combined_selected_indices,
-            eligible=combined_eligible,
-            routing_ranks=general_routing_ranks,
-            maximum_count=len(combined_selected_indices),
-        )
-        base_routed_set = set(map(int, base_routed_indices))
-        special_rule_candidate_names = [
-            [configured_target_names[int(index)] for index in indices]
-            for indices in special_routing.forced_candidate_indices
-        ]
         candidate_names: list[list[str]] = [[] for _ in batch.records]
         candidate_indices: list[np.ndarray] = [np.empty(0, dtype=np.int64) for _ in batch.records]
         eligible_for_fine = []
         for patch_index in route.selected_indices:
             # Candidate selection ranks only configured target classes. A
             # routed patch with no target meeting the probability floor remains
-            # coarse.
-            if fine_segmentation_only:
-                merged_indices = list(range(len(configured_target_names)))
-            else:
-                forced_indices = list(
-                    map(int, special_routing.forced_candidate_indices[int(patch_index)])
-                )
+            # coarse. The default sends all configured prompts in their
+            # configured order.
             if (
-                not fine_segmentation_only
-                and candidate_min_probability == 0.0
+                candidate_min_probability == 0.0
                 and (
                     candidate_max_classes is None
                     or candidate_max_classes >= len(configured_target_names)
                 )
             ):
-                # The default sends all configured prompts, in their configured
-                # order, even when a special rule alone selected the crop.
                 merged_indices = list(range(len(configured_target_names)))
-            elif not fine_segmentation_only and int(patch_index) in base_routed_set:
+            else:
                 _, ordinary_indices = select_candidate_classes(
                     configured_target_names,
                     raw_target_probability_np[
@@ -618,13 +541,7 @@ class SelectiveWSISegmenter(nn.Module):
                     candidate_min_probability,
                     candidate_max_classes,
                 )
-                merged_indices = forced_indices + [
-                    int(index)
-                    for index in ordinary_indices
-                    if int(index) not in forced_indices
-                ]
-            elif not fine_segmentation_only:
-                merged_indices = forced_indices
+                merged_indices = list(map(int, ordinary_indices))
             if fine_segmentation_target_classes is not None:
                 merged_indices = [configured_target_names.index(name) for name in fine_segmentation_target_classes]
             indices = np.asarray(merged_indices, dtype=np.int64)
@@ -805,12 +722,6 @@ class SelectiveWSISegmenter(nn.Module):
             routing_ranks=route.routing_ranks,
             routed_indices=route.selected_indices,
             indices_of_patches_routed_by_general_rules=base_routed_indices,
-            special_rule_candidate=special_routing.eligible,
-            special_rule_candidate_names=special_rule_candidate_names,
-            special_rules_for_fine_segmentation=special_rules,
-            special_rule_selected_counts=tuple(
-                len(indices) for indices in special_routing.selected_indices_by_rule
-            ),
             candidate_names=candidate_names,
             candidate_indices=candidate_indices,
             fine_masks=fine_masks,
@@ -1048,10 +959,6 @@ class SelectiveWSISegmenter(nn.Module):
             routing_ranks=zero_int.copy(),
             routed_indices=all_indices,
             indices_of_patches_routed_by_general_rules=np.empty(0, dtype=np.int64),
-            special_rule_candidate=false.copy(),
-            special_rule_candidate_names=[[] for _ in range(count)],
-            special_rules_for_fine_segmentation=(),
-            special_rule_selected_counts=(),
             candidate_names=candidate_names,
             candidate_indices=candidate_indices,
             fine_masks=fine_masks,

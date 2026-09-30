@@ -85,7 +85,7 @@ For example, `cohort/patient.svs` is reported as `cohort/patient.json`.
 | `wsi_width_pixels` | Original level-0 WSI width in pixels. |
 | `wsi_height_pixels` | Original level-0 WSI height in pixels. |
 | `patch_count` | Number of tissue patches retained and processed. |
-| `routed_patch_count` | Number of patches routed by the union of general and special rules. |
+| `routed_patch_count` | Number of patches retained by the general routing rules. |
 | `fine_segmented_patch_count` | Number of patches whose fine-segmentation status is successful. |
 
 ## Timing fields

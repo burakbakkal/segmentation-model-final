@@ -94,9 +94,7 @@ status datasets remain present.
 | `strength_high_softmax_entropy` | `[N]` | Normalized softmax entropy itself when the high-class-entropy rule is enabled. |
 | `routing_rank` | `[N]` | General-rule priority: 0 is not a general candidate; 1 is highest priority. |
 | `indices_of_patches_routed_by_general_rules` | variable | Patch-row indices retained after general-rule limits. |
-| `indices_of_patches_routed_by_special_rules` | variable | Patch-row indices retained after special-rule limits. |
-| `indices_of_all_routed_patches` | variable | Sorted union of general-rule and special-rule routed indices. |
-| `target_classes_of_special_rules_that_routed_this_patch` | `[N]` | JSON-encoded target-class list forced by special rules for each patch. |
+| `indices_of_all_routed_patches` | variable | Patch-row indices retained after general routing limits. |
 
 ## Fine segmentation
 
@@ -113,7 +111,7 @@ status datasets remain present.
 ## HDF5 attributes
 
 File-level attributes record WSI provenance, target-class names/colors and
-output-mask label mapping, routing mode/thresholds/limits, special rules,
+output-mask label mapping, routing mode, thresholds, and limits,
 fine-segmentation backend/checkpoint/threshold, fine-mask resolutions,
 visualization downsample, requested TIFF outputs, and the status-code mapping.
 JSON-valued attributes and datasets are explicitly named with their encoding
@@ -251,21 +249,12 @@ def _manual_routing_strength_arrays(
 def _combined_routing_arrays(
     result: ParentInferenceResult,
 ) -> dict[str, object]:
-    """Return primary/special routing selections using the public HDF5 schema."""
+    """Return general-routing selections using the public HDF5 schema."""
     return {
         "indices_of_all_routed_patches": result.routed_indices,
         "indices_of_patches_routed_by_general_rules": (
             result.indices_of_patches_routed_by_general_rules
         ),
-        "indices_of_patches_routed_by_special_rules": np.flatnonzero(
-            result.special_rule_candidate
-        ).astype(
-            np.int64,
-            copy=False,
-        ),
-        "target_classes_of_special_rules_that_routed_this_patch": [
-            json.dumps(value) for value in result.special_rule_candidate_names
-        ],
     }
 
 
@@ -640,53 +629,6 @@ def save_parent_inference(
             ),
             "manual_routing_maximum_count": int(
                 result.manual_routing_maximum_count
-            ),
-            "special_rules_for_fine_segmentation_json": json.dumps(
-                [
-                    {
-                        "target_class": rule.target_class,
-                        "minimum_target_cosine_similarity": (
-                            rule.minimum_target_cosine_similarity
-                        ),
-                        "maximum_target_cosine_similarity": (
-                            rule.maximum_target_cosine_similarity
-                        ),
-                        "minimum_target_softmax_probability": (
-                            rule.minimum_target_softmax_probability
-                        ),
-                        "maximum_target_softmax_probability": (
-                            rule.maximum_target_softmax_probability
-                        ),
-                        "minimum_attention_normalized_entropy": (
-                            rule.minimum_attention_normalized_entropy
-                        ),
-                        "maximum_attention_normalized_entropy": (
-                            rule.maximum_attention_normalized_entropy
-                        ),
-                        "minimum_disagreeing_neighbors": (
-                            rule.minimum_disagreeing_neighbors
-                        ),
-                        "maximum_disagreeing_neighbors": (
-                            rule.maximum_disagreeing_neighbors
-                        ),
-                        "minimum_softmax_probabilities_normalized_entropy": (
-                            rule.minimum_softmax_probabilities_normalized_entropy
-                        ),
-                        "maximum_softmax_probabilities_normalized_entropy": (
-                            rule.maximum_softmax_probabilities_normalized_entropy
-                        ),
-                        "maximum_number": rule.maximum_number,
-                    }
-                    for rule in result.special_rules_for_fine_segmentation
-                ]
-            ),
-            "special_rule_selected_counts_json": json.dumps(
-                result.special_rule_selected_counts
-            ),
-            "special_rule_boundary_policy": "inclusive minimum and maximum",
-            "special_rule_cap_policy": (
-                "maximum_number=null means unlimited; otherwise retain the first "
-                "matching patches in ascending parent HDF5 row order"
             ),
             "manual_routing_rule": (
                 "each enabled rule first keeps threshold matches up to its "
