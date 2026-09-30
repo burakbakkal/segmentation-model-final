@@ -45,21 +45,16 @@ def _load_conch_prompt_set(prompt_path: str | Path) -> dict:
     if not isinstance(prompt_set["templates"], list) or not prompt_set["templates"]:
         raise ValueError(f"Prompt configuration {path} has no templates")
 
-    # Current project prompt files use the concise ``aliases`` field. Keep
-    # accepting ``synonyms_and_alternative_names`` for external legacy prompt
-    # files while normalizing either representation to CONCH's list form.
+    # Normalize the required ``aliases`` field to CONCH's list representation.
     normalized_classnames = {}
     for canonical_name, class_entry in classnames.items():
         if isinstance(class_entry, dict):
-            if "aliases" in class_entry:
-                aliases = class_entry["aliases"]
-            elif "synonyms_and_alternative_names" in class_entry:
-                aliases = class_entry["synonyms_and_alternative_names"]
-            else:
+            if "aliases" not in class_entry:
                 raise ValueError(
                     f"Prompt class {canonical_name!r} in {path} must contain "
-                    "aliases or synonyms_and_alternative_names"
+                    "aliases"
                 )
+            aliases = class_entry["aliases"]
         else:
             aliases = class_entry
         if not isinstance(aliases, list) or not aliases or not all(
