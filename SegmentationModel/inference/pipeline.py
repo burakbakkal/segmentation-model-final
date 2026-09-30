@@ -686,7 +686,7 @@ class SelectiveWSISegmenter(nn.Module):
             fine_segmentation_backend=(
                 "vistapath_official_inference_py_per_patch"
                 if isinstance(self.vistapath, VistaPathOfficialScriptRunner)
-                else "vistapath_batched_official_equivalent"
+                else "vistapath_batched_official"
             ),
             vistapath_checkpoint=str(
                 getattr(self.vistapath, "checkpoint_path", "")
@@ -893,7 +893,7 @@ class SelectiveWSISegmenter(nn.Module):
             fine_segmentation_backend=(
                 "vistapath_official_inference_py_per_patch"
                 if isinstance(self.vistapath, VistaPathOfficialScriptRunner)
-                else "vistapath_batched_official_equivalent"
+                else "vistapath_batched_official"
             ),
             vistapath_checkpoint=str(
                 getattr(self.vistapath, "checkpoint_path", "")

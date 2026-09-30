@@ -467,11 +467,10 @@ instead rereads each native 224×224,
 performs preprocessing and inference at 512×512. Following
 VISTA-Path's continuous-mask approach, each candidate-class probability map is
 restored with bilinear interpolation and thresholded over the full context
-before the full result is placed at its WSI coordinates. The categorical mask is used directly in official-equivalent modes. In the
-legacy model-wrapper mode, saved full-context thresholds are reused when
-generating masks at another magnification, and subthreshold pixels likewise
-retain the configured background label. When two
-fine fields overlap, patches are applied in ascending source-HDF5 row order
+before the full result is placed at its WSI coordinates. Both supported execution
+modes use the resulting categorical mask directly. When a mask is generated at
+another magnification, that categorical mask is resized with nearest-neighbor
+interpolation. When two fine fields overlap, patches are applied in ascending source-HDF5 row order
 and the later crop overwrites the earlier crop at every overlap pixel, including
 with the configured background label. The final integer class-label mask is never
 bilinearly interpolated.
