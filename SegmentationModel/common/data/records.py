@@ -3,43 +3,33 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from ..config import CONCH_ATTENTION_SIDE, SPATIAL_SUMMARY_COUNT
+from ..config import CONCH_ATTENTION_SIDE
 
 
 @dataclass
 class PatchRecord:
-    """Normalized metadata for one 224x224 patch.
+    """Normalized spatial and source metadata for one retained WSI patch.
 
-    Paths are retained relative to the prepared dataset whenever possible so
-    archives remain portable between the local machine and RunPod.
+    Current inference constructs records directly from raw WSIs through
+    modified TRIDENT and rereads routed image regions from the source slide.
     """
 
     dataset: str
-    split: str
     parent_path: str
     parent_name: str
     parent_stem: str
     patch_x: int
     patch_y: int
-    image_path: str | None
     grid_x: int | None = None
     grid_y: int | None = None
     level_x: int | None = None
     level_y: int | None = None
-    mask_paths: dict[str, list[str]] = field(default_factory=dict)
-    parquet_row_index: int = -1
-    h5_row_index: int = -1
     parent_width: int | None = None
     parent_height: int | None = None
-    annotation_mode: str = "partial"
-    coarse_target_name: str | None = None
-    target_ratios: dict[str, float] = field(default_factory=dict)
-    valid_label_ratio: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -71,19 +61,12 @@ class ParentPatchBatch:
     records: list[PatchRecord]
     image_embeddings: np.ndarray
     image_embeddings_projected: np.ndarray
-    raw_cosine_similarities: np.ndarray | None = None
-    raw_cosine_class_names: tuple[str, ...] = ()
-    # CHANGE for SEG Pipeline: preserve independent stored auxiliary and target evidence.
-    raw_auxiliary_histoselect_classes_cosine_similarities: np.ndarray | None = None
-    raw_auxiliary_histoselect_classes_cosine_class_names: tuple[str, ...] = ()
     raw_target_classes_cosine_similarities: np.ndarray | None = None
     raw_target_classes_cosine_class_names: tuple[str, ...] = ()
     raw_target_classes_softmax_probabilities: np.ndarray | None = None
     attention_maps: np.ndarray | None = None
     cls_attention_weights: np.ndarray | None = None
     attention_available: np.ndarray | None = None
-    # CHANGE for SEG Pipeline: expose sparse tumor-attribution summaries in normalized patch order.
-    tumor_attribution_summaries: np.ndarray | None = None
     tiling_seconds: float | None = None
     tissue_detection_seconds: float | None = None
     encoding_seconds: float | None = None
@@ -107,8 +90,6 @@ class ParentPatchBatch:
         if not self.conch_evidence_available and any(
             value is not None
             for value in (
-                self.raw_cosine_similarities,
-                self.raw_auxiliary_histoselect_classes_cosine_similarities,
                 self.raw_target_classes_cosine_similarities,
                 self.raw_target_classes_softmax_probabilities,
                 self.attention_maps,
@@ -118,40 +99,20 @@ class ParentPatchBatch:
             raise ValueError(
                 "CONCH-derived arrays must be absent when conch_evidence_available is false"
             )
-        if self.raw_cosine_similarities is not None and self.raw_cosine_similarities.shape[0] != count:
-            raise ValueError("raw cosine rows do not match patch records")
+        target_cosines = self.raw_target_classes_cosine_similarities
+        target_names = self.raw_target_classes_cosine_class_names
+        if target_cosines is not None and target_cosines.shape[0] != count:
+            raise ValueError("raw target cosine rows do not match patch records")
         if (
-            self.raw_cosine_similarities is not None
-            and self.raw_cosine_class_names
-            and self.raw_cosine_similarities.shape[1]
-            != len(self.raw_cosine_class_names)
+            target_cosines is not None
+            and target_names
+            and target_cosines.shape[1] != len(target_names)
         ):
-            raise ValueError("raw cosine columns do not match stored class names")
-        for set_name, values, names in (
-            (
-                "HistoSelect",
-                self.raw_auxiliary_histoselect_classes_cosine_similarities,
-                self.raw_auxiliary_histoselect_classes_cosine_class_names,
-            ),
-            (
-                "target",
-                self.raw_target_classes_cosine_similarities,
-                self.raw_target_classes_cosine_class_names,
-            ),
-        ):
-            if values is not None and values.shape[0] != count:
-                raise ValueError(f"raw {set_name} cosine rows do not match patch records")
-            if values is not None and names and values.shape[1] != len(names):
-                raise ValueError(f"raw {set_name} cosine columns do not match class names")
+            raise ValueError("raw target cosine columns do not match class names")
         if self.raw_target_classes_softmax_probabilities is not None:
-            probability_class_names = (
-                self.target_classes_names
-                if self.target_classes_names
-                else self.raw_target_classes_cosine_class_names
-            )
             if self.raw_target_classes_softmax_probabilities.shape != (
                 count,
-                len(probability_class_names),
+                len(self.raw_target_classes_cosine_class_names),
             ):
                 raise ValueError(
                     "raw target softmax probabilities must be [patches,target classes]"
@@ -176,17 +137,6 @@ class ParentPatchBatch:
             raise ValueError(
                 f"cls_attention_weights must have shape ({count},), "
                 f"got {self.cls_attention_weights.shape}"
-            )
-        # CHANGE for SEG Pipeline: validate row-aligned tumor-attribution summaries.
-        if (
-            self.tumor_attribution_summaries is not None
-            and self.tumor_attribution_summaries.shape
-            != (count, SPATIAL_SUMMARY_COUNT)
-        ):
-            raise ValueError(
-                "tumor_attribution_summaries must have shape "
-                f"({count}, {SPATIAL_SUMMARY_COUNT}), got "
-                f"{self.tumor_attribution_summaries.shape}"
             )
 
     def coordinates(self) -> np.ndarray:
@@ -217,41 +167,3 @@ class ParentPatchBatch:
                     f"{record.dataset}:{record.parent_stem}:independent:{index}"
                 )
         return values
-
-    def image_paths(self, root: str | Path | None = None) -> list[Path | None]:
-        """Resolve available patch-image paths against an optional dataset root."""
-        values: list[Path | None] = []
-        for record in self.records:
-            if not record.image_path:
-                values.append(None)
-                continue
-            values.append(resolve_record_path(record, record.image_path, root))
-        return values
-
-
-def resolve_record_path(
-    record: PatchRecord,
-    value: str | Path,
-    dataset_root: str | Path | None = None,
-) -> Path:
-    """Resolve a packaged path using safe dataset-specific fallbacks.
-
-    Processors disagree about whether paths are relative to the extraction
-    root or to the directory containing the Parquet manifest. Try both
-    locations and return the first existing path. Absolute paths are retained.
-    """
-    path = Path(value).expanduser()
-    if path.is_absolute():
-        return path
-    candidates: list[Path] = []
-    if dataset_root is not None:
-        candidates.append(Path(dataset_root).expanduser() / path)
-    source_parquet = record.metadata.get("source_parquet")
-    if source_parquet:
-        candidates.append(Path(str(source_parquet)).expanduser().parent / path)
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    if candidates:
-        return candidates[0]
-    return path

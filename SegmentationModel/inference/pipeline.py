@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
@@ -15,7 +14,7 @@ import torch
 from torch import nn
 
 from ..common.config import ROUTING_MODES, TissueClass, target_names
-from ..common.data.records import ParentPatchBatch, PatchRecord, resolve_record_path
+from ..common.data.records import ParentPatchBatch, PatchRecord
 from ..common.models.attention import summarize_attention_batch
 from ..common.errors import record_error
 from ..common.models.spatial import adjacent_neighbor_indices
@@ -116,7 +115,6 @@ class SelectiveWSISegmenter(nn.Module):
         batch: ParentPatchBatch,
         tissue_classes: Sequence[TissueClass],
         target_text_embeddings: torch.Tensor | None,
-        dataset_root: str | Path,
         errors_file: str | Path,
         candidate_min_probability: float = 0.0,
         candidate_max_classes: int | None = None,
@@ -196,7 +194,6 @@ class SelectiveWSISegmenter(nn.Module):
             return self._process_vistapath_only(
                 batch,
                 tissue_classes,
-                dataset_root,
                 errors_file,
                 fine_batch_size=fine_batch_size,
                 probability_threshold=vistapath_probability_threshold,
@@ -557,32 +554,23 @@ class SelectiveWSISegmenter(nn.Module):
         if eligible_for_fine:
             if self.vistapath is None:
                 raise RuntimeError("VISTA-Path is required for routed patches")
-            raw_fine_records = [
-                batch.records[index]
-                for index in eligible_for_fine
-                if not batch.records[index].image_path
-            ]
-            if raw_fine_records:
-                from ..common.data.raw_wsi import open_trident_patch_reader
+            from ..common.data.raw_wsi import open_trident_patch_reader
 
-                native_patch_sizes = {
-                    int(record.metadata.get("original_tile_width", 224))
-                    for record in raw_fine_records
-                }
-                if len(native_patch_sizes) != 1:
-                    raise RuntimeError(
-                        "One parent contains inconsistent native TRIDENT patch sizes"
-                    )
-                native_patch_size = native_patch_sizes.pop()
-                patch_reader_context = open_trident_patch_reader(
-                    raw_fine_records[0],
-                    patch_size=fine_context_size_20x,
-                    center_on_record=(
-                        native_patch_size != fine_context_size_20x
-                    ),
+            fine_records = [batch.records[index] for index in eligible_for_fine]
+            native_patch_sizes = {
+                int(record.metadata.get("original_tile_width", 224))
+                for record in fine_records
+            }
+            if len(native_patch_sizes) != 1:
+                raise RuntimeError(
+                    "One parent contains inconsistent native TRIDENT patch sizes"
                 )
-            else:
-                patch_reader_context = nullcontext(None)
+            native_patch_size = native_patch_sizes.pop()
+            patch_reader_context = open_trident_patch_reader(
+                fine_records[0],
+                patch_size=fine_context_size_20x,
+                center_on_record=(native_patch_size != fine_context_size_20x),
+            )
             with patch_reader_context as trident_patch_reader:
                 crop_group_size = (
                     1
@@ -601,7 +589,6 @@ class SelectiveWSISegmenter(nn.Module):
                             batch,
                             candidate_names,
                             candidate_indices,
-                            dataset_root,
                             vistapath_probability_threshold,
                             crop_batch_size=fine_batch_size,
                             trident_patch_reader=trident_patch_reader,
@@ -637,7 +624,6 @@ class SelectiveWSISegmenter(nn.Module):
                                         batch,
                                         candidate_names,
                                         candidate_indices,
-                                        dataset_root,
                                         vistapath_probability_threshold,
                                         crop_batch_size=fine_batch_size,
                                         trident_patch_reader=(
@@ -773,7 +759,6 @@ class SelectiveWSISegmenter(nn.Module):
         self,
         batch: ParentPatchBatch,
         tissue_classes: Sequence[TissueClass],
-        dataset_root: str | Path,
         errors_file: str | Path,
         *,
         fine_batch_size: int,
@@ -826,17 +811,13 @@ class SelectiveWSISegmenter(nn.Module):
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         started = time.perf_counter()
-        raw_records = [record for record in batch.records if not record.image_path]
-        if raw_records:
-            from ..common.data.raw_wsi import open_trident_patch_reader
+        from ..common.data.raw_wsi import open_trident_patch_reader
 
-            reader_context = open_trident_patch_reader(
-                raw_records[0],
-                patch_size=fine_source_width,
-                center_on_record=False,
-            )
-        else:
-            reader_context = nullcontext(None)
+        reader_context = open_trident_patch_reader(
+            batch.records[0],
+            patch_size=fine_source_width,
+            center_on_record=False,
+        )
 
         crop_group_size = (
             1
@@ -854,7 +835,6 @@ class SelectiveWSISegmenter(nn.Module):
                         batch,
                         candidate_names,
                         candidate_indices,
-                        dataset_root,
                         probability_threshold,
                         crop_batch_size=fine_batch_size,
                         trident_patch_reader=trident_patch_reader,
@@ -881,7 +861,6 @@ class SelectiveWSISegmenter(nn.Module):
                                 batch,
                                 candidate_names,
                                 candidate_indices,
-                                dataset_root,
                                 probability_threshold,
                                 crop_batch_size=fine_batch_size,
                                 trident_patch_reader=trident_patch_reader,
@@ -981,7 +960,6 @@ class SelectiveWSISegmenter(nn.Module):
         batch: ParentPatchBatch,
         candidate_names: list[list[str]],
         candidate_indices: list[np.ndarray],
-        dataset_root: str | Path,
         probability_threshold: float | None,
         *,
         crop_batch_size: int,
@@ -998,31 +976,17 @@ class SelectiveWSISegmenter(nn.Module):
     ]:
         """Segment candidates with pair-bounded official-style batching."""
         assert self.vistapath is not None
-        root = Path(dataset_root)
-        images: list[Image.Image | None] = [None] * len(patch_indices)
-        raw_positions: list[int] = []
-        raw_records: list[PatchRecord] = []
-        for position, patch_index in enumerate(patch_indices):
-            image_path = batch.records[patch_index].image_path
-            if image_path:
-                resolved = resolve_record_path(
-                    batch.records[patch_index], image_path, root
-                )
-                with Image.open(resolved) as handle:
-                    images[position] = handle.convert("RGB").copy()
-            else:
-                raw_positions.append(position)
-                raw_records.append(batch.records[patch_index])
-        if raw_records:
-            if trident_patch_reader is None:
-                raise RuntimeError(
-                    "Raw VISTA-Path patches require one open TRIDENT WSI reader"
-                )
-            raw_images = trident_patch_reader(raw_records)
-            for position, image in zip(raw_positions, raw_images):
-                images[position] = image
-        if any(image is None for image in images):
-            raise RuntimeError("Failed to load every VISTA-Path input patch")
+        if trident_patch_reader is None:
+            raise RuntimeError(
+                "VISTA-Path patches require one open TRIDENT WSI reader"
+            )
+        records = [batch.records[index] for index in patch_indices]
+        images = trident_patch_reader(records)
+        if len(images) != len(records):
+            raise RuntimeError(
+                "TRIDENT returned a different number of VISTA-Path patches: "
+                f"{len(images)} versus {len(records)}"
+            )
         if isinstance(self.vistapath, VistaPathOfficialScriptRunner) or getattr(
             self.vistapath, "official_equivalent", False
         ):

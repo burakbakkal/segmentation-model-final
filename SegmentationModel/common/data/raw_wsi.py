@@ -685,13 +685,11 @@ def prepare_raw_wsi(
             }
             record = PatchRecord(
                 dataset=RAW_INFERENCE_DATASET_NAME,
-                split="inference",
                 parent_path=str(path),
                 parent_name=path.name,
                 parent_stem=parent_stem,
                 patch_x=int(level0_x),
                 patch_y=int(level0_y),
-                image_path=None,
                 grid_x=grid_x,
                 grid_y=grid_y,
                 level_x=level_x,

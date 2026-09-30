@@ -594,7 +594,7 @@ def _command_infer(args: argparse.Namespace) -> int:
                             if not args.skip_errors:
                                 raise
                             continue
-                        yield RAW_INFERENCE_DATASET_NAME, job_root, parent
+                        yield RAW_INFERENCE_DATASET_NAME, parent
                 finally:
                     if batch_cache_root is not None:
                         shutil.rmtree(batch_cache_root, ignore_errors=True)
@@ -602,7 +602,7 @@ def _command_infer(args: argparse.Namespace) -> int:
             if cache_root is not None:
                 shutil.rmtree(cache_root, ignore_errors=True)
 
-    for dataset_name, dataset_root, parent in parent_sources():
+    for dataset_name, parent in parent_sources():
         try:
             dataset_output = segmentation_root
             # HDF5 loading is timed inside the registry because it occurs just
@@ -613,7 +613,6 @@ def _command_infer(args: argparse.Namespace) -> int:
                 parent,
                 tissues,
                 target_text,
-                dataset_root,
                 errors_path,
                 candidate_min_probability=(
                     candidate_min_probability
