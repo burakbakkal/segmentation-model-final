@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 import json
@@ -30,8 +30,8 @@ TIMING_FIELD_EXPLANATIONS = {
     ),
     "coarse_segmentation_seconds": (
         "Raw CONCH target scoring, coarse-label assignment, "
-        "attention summaries, routing measurements, automatic/manual/special "
-        "routing, caps, ranking and candidate-class selection."
+        "attention summaries, routing measurements, deterministic routing rules, "
+        "caps, ranking and candidate-class selection."
     ),
     "fine_segmentation_seconds": (
         "VISTA-Path processing of eligible routed patches, including patch "
@@ -39,20 +39,19 @@ TIMING_FIELD_EXPLANATIONS = {
         "retries and fallback handling."
     ),
     "mask_generation_seconds": (
-        "Sum of final slide-wide TIFF mask generation times for all requested "
-        "magnifications. Includes label-map reconstruction and TIFF encoding. "
-        "Zero when no TIFF mask was requested. Already included in "
-        "output_writing_seconds."
+        "Sum of final slide-wide PNG or BigTIFF mask generation times for all "
+        "requested magnifications. Includes label-map reconstruction and lossless "
+        "mask encoding. Already included in output_writing_seconds."
     ),
     "mask_generation_seconds_by_magnification": (
-        "Final slide-wide TIFF mask generation time for each requested "
-        "magnification, such as 20x and 40x. A magnification not requested "
-        "has no entry."
+        "Final slide-wide PNG or BigTIFF mask generation time for each requested "
+        "magnification, such as 20x and 40x. A magnification not requested has "
+        "no entry."
     ),
     "output_writing_seconds": (
-        "Writing final inference HDF5, reconstructing full-WSI masks, writing "
-        "requested TIFFs and PNG visualizations, and updating the TRIDENT WSI "
-        "state."
+        "Writing final inference HDF5, reconstructing and encoding requested PNG "
+        "or BigTIFF WSI masks, writing PNG visualizations, and updating the "
+        "TRIDENT WSI state."
     ),
     "total_processing_seconds": (
         "Tissue detection + tiling + encoding + everything after raw WSI "
@@ -102,18 +101,14 @@ worker activity are included in the measured wall-clock durations.
 """
 
 
-def _write_timing_readme(output_root: str | Path) -> Path:
+def _write_timing_readme(output_root: str | Path) -> None:
     """Atomically write the shared per-WSI timing-report documentation."""
     directory = Path(output_root) / "timings_per_parent"
     directory.mkdir(parents=True, exist_ok=True)
-    legacy_explanations = directory / "timing_field_explanations.json"
-    if legacy_explanations.is_file():
-        legacy_explanations.unlink()
     path = directory / TIMING_README_FILENAME
     temporary = path.with_name(f"{path.name}.partial.{os.getpid()}")
     temporary.write_text(_timing_readme_text(), encoding="utf-8")
     temporary.replace(path)
-    return path
 
 
 @dataclass
@@ -131,17 +126,15 @@ class WSIProcessingTiming:
     patch_count: int
     routed_patch_count: int
     fine_segmented_patch_count: int
+    tissue_detection_seconds: float | None
     tiling_seconds: float | None
     encoding_seconds: float | None
     coarse_segmentation_seconds: float
     fine_segmentation_seconds: float
+    mask_generation_seconds: float
+    mask_generation_seconds_by_magnification: dict[str, float]
     output_writing_seconds: float
     total_processing_seconds: float
-    tissue_detection_seconds: float | None = None
-    mask_generation_seconds: float = 0.0
-    mask_generation_seconds_by_magnification: dict[str, float] = field(
-        default_factory=dict
-    )
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON/CSV-compatible mapping."""
@@ -183,9 +176,9 @@ def inspect_parent_size(
 ) -> dict[str, Any]:
     """Return source file size in GB and WSI dimensions when discoverable.
 
-    Manifest dimensions are preferred.  When absent, the spatial patch extent
-    is reported and explicitly labelled as an estimate; sparse retained tissue
-    patches do not necessarily cover the complete WSI canvas.
+    Manifest dimensions are preferred. When absent, the spatial patch extent is
+    used as an estimate; sparse retained-tissue patches do not necessarily cover
+    the complete WSI canvas.
     """
     parent_file = _resolve_parent_file(batch, dataset_root)
     file_size = None
@@ -217,11 +210,28 @@ def inspect_parent_size(
     height = level0_height or next(
         (item.parent_height for item in batch.records if item.parent_height), None
     )
-    if width is None or height is None:
-        if batch.records:
-            coordinates = batch.spatial_coordinates()
-            width = int(coordinates[:, 0].max()) + 224
-            height = int(coordinates[:, 1].max()) + 224
+    if (width is None or height is None) and batch.records:
+        coordinates = batch.spatial_coordinates()
+        if width is None:
+            width = max(
+                int(x)
+                + int(
+                    record.metadata.get("original_tile_width")
+                    or record.metadata.get("output_tile_width")
+                    or 224
+                )
+                for record, (x, _) in zip(batch.records, coordinates)
+            )
+        if height is None:
+            height = max(
+                int(y)
+                + int(
+                    record.metadata.get("original_tile_height")
+                    or record.metadata.get("output_tile_height")
+                    or 224
+                )
+                for record, (_, y) in zip(batch.records, coordinates)
+            )
 
     root = Path(dataset_root).expanduser().resolve()
     if parent_file is not None:
