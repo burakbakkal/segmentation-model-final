@@ -33,6 +33,10 @@ Image.MAX_IMAGE_PIXELS = None
 
 METRICS = ("dice", "iou", "precision", "recall")
 
+BCSS_RETAINED_RAW_VALUES = (
+    1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21
+)
+
 
 def _ratio(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
@@ -69,19 +73,26 @@ def _read_first_channel(path: Path) -> np.ndarray:
     return np.asarray(array)
 
 
+def _remap_bcss_labels(labels: np.ndarray, *, preserve_background: bool) -> np.ndarray:
+    """Map original BCSS IDs to contiguous evaluation IDs 1..19."""
+    remap = np.full(256, 255, dtype=np.uint8)
+    if preserve_background:
+        remap[0] = 0
+    for output_value, raw_value in enumerate(BCSS_RETAINED_RAW_VALUES, start=1):
+        remap[raw_value] = output_value
+    return remap[np.asarray(labels, dtype=np.uint8)]
+
+
 def _canonical_reference(dataset: str, prediction: Path, roots: dict[str, str]) -> tuple[np.ndarray, str]:
     stem = _strip_hash(prediction)
     root = Path(roots[dataset])
     if dataset == "BCSS":
         reference_name = stem.replace("MPP-0.5000", "MPP-0.2500") + ".png"
         raw = _read_first_channel(root / reference_name)
-        remap = np.full(256, 255, dtype=np.uint8)
-        retained_raw = [
-            1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21
-        ]
-        for output_value, raw_value in enumerate(retained_raw, start=1):
-            remap[raw_value] = output_value
-        return remap[raw], "raw values 0,7,15 ignored; retained values remapped to 1..19"
+        return (
+            _remap_bcss_labels(raw, preserve_background=False),
+            "raw values 0,7,15 ignored; retained values remapped to 1..19",
+        )
     raise ValueError(f"Unsupported array dataset: {dataset}")
 
 
@@ -113,6 +124,8 @@ def _evaluate_array_task(task: dict[str, Any]) -> dict[str, Any]:
         task["dataset"], prediction_path, task["reference_roots"]
     )
     prediction = _read_first_channel(prediction_path)
+    if task["dataset"] == "BCSS":
+        prediction = _remap_bcss_labels(prediction, preserve_background=True)
     original_prediction_shape = list(prediction.shape)
     resized = prediction.shape != reference.shape
     if resized:
