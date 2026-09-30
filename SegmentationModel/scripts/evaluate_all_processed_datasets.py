@@ -76,10 +76,12 @@ def _canonical_reference(dataset: str, prediction: Path, roots: dict[str, str]) 
         reference_name = stem.replace("MPP-0.5000", "MPP-0.2500") + ".png"
         raw = _read_first_channel(root / reference_name)
         remap = np.full(256, 255, dtype=np.uint8)
-        retained_raw = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20]
+        retained_raw = [
+            1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21
+        ]
         for output_value, raw_value in enumerate(retained_raw, start=1):
             remap[raw_value] = output_value
-        return remap[raw], "raw values 0,7,15,21 ignored; retained values remapped to 1..18"
+        return remap[raw], "raw values 0,7,15 ignored; retained values remapped to 1..19"
     raise ValueError(f"Unsupported array dataset: {dataset}")
 
 
@@ -303,9 +305,10 @@ def _configs(root: Path, datasets: Path) -> list[dict[str, Any]]:
             "classes": ["background", "tumor", "stroma", "lymphocytic infiltrate", "necrosis or debris",
                         "glandular secretions", "blood", "metaplasia NOS", "fat", "plasma cells",
                         "other immune infiltrate", "mucoid material", "normal acinus or duct", "lymphatics",
-                        "nerve", "skin adnexa", "blood vessel", "angioinvasion", "ductal carcinoma in situ"],
+                        "nerve", "skin adnexa", "blood vessel", "angioinvasion", "ductal carcinoma in situ",
+                        "other tissue"],
             "positive_class": "tumor", "kind": "array", "ignore_value": 255,
-            "ignore_policy": "raw BCSS values 0, 7, 15, and 21 are excluded from every metric",
+            "ignore_policy": "raw BCSS values 0, 7, and 15 are excluded from every metric",
             "alignment_note": (
                 "saved BCSS 40x TIFF dimensions equal the 20x TIFF dimensions; categorical predictions "
                 "are nearest-neighbor resized to the genuine 0.25-mpp reference grid"
