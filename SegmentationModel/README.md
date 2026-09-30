@@ -7,16 +7,15 @@ The code under `external/` is imported but never modified.
 ## Environment
 
 ```bash
-cd /home/burakubuntu/pythonProjects/experimentalThesisRepo
+cd /home/burakubuntu/pythonProjects/segmentation-model-final
 
-python3.11 -m venv SegmentationModel/segmentationEnv
-source SegmentationModel/segmentationEnv/bin/activate
+python3.11 -m venv .venv
+source .venv/bin/activate
 
 # Install the PyTorch wheel appropriate for the RunPod CUDA version first.
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 
-pip install -e './SegmentationModel[models,test,wsi]'
-pip install -e external/CONCH
+python -m pip install -r SegmentationModel/requirements.txt
 ```
 
 CUDA wheels must match the hardware. The CUDA 12.8 example supports Blackwell
@@ -220,28 +219,16 @@ python -m pydoc -b
 
 ## Commands
 
-There is no umbrella command and no subcommand syntax. Each mode has an
-independent CLI that accepts its arguments directly:
-
-```text
-SegmentationModel-infer
-SegmentationModel-evaluate
-```
-
-For example, inference begins directly with `SegmentationModel-infer`; do not add a
-parent command or an `infer` subcommand before its arguments.
-
-The same commands can be invoked as organized Python modules from the
-repository root:
+Run inference and evaluation directly as Python modules from the repository
+root:
 
 ```bash
 python -m SegmentationModel.inference.infer --help
 python -m SegmentationModel.evaluation.evaluate --help
 ```
 
-Do not append `.py` when invoking a module with `python -m`. These modules are
-the canonical command implementations referenced by the installed
-executables, so both invocation styles have identical behavior.
+Do not append `.py` when invoking a module with `python -m`. The project is
+executed directly from its source tree and does not install console scripts.
 
 ### Inference
 
@@ -270,7 +257,7 @@ A class-specific special rule starts with its target class, followed by any
 subset of optional inclusive lower and upper bounds:
 
 ```bash
-SegmentationModel-infer \
+python -m SegmentationModel.inference.infer \
   --patch_encoder_ckpt_path /path/to/conch/pytorch_model.bin \
   --target-classes "normal tissue" "tumor" \
   --visualization_colors_of_classes 0,255,0 255,0,0 \

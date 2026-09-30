@@ -1,6 +1,6 @@
 """Run raw-WSI coarse-to-fine pathology segmentation inference.
 
-The :command:`SegmentationModel-infer` executable coordinates modified TRIDENT
+The :command:`python -m SegmentationModel.inference.infer` module coordinates modified TRIDENT
 tissue detection and tiling, frozen CONCH-v1 evidence,
 general/special/automatic routing, and current
 VISTA-Path fine segmentation. It supports one device or WSI-level
@@ -2190,7 +2190,7 @@ def main(argv: list[str] | None = None) -> int:
         Process exit status.
     """
     return run_standalone_command(
-        configure_parser, "SegmentationModel-infer", argv
+        configure_parser, "python -m SegmentationModel.inference.infer", argv
     )
 
 

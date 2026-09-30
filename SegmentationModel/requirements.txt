@@ -1,3 +1,24 @@
-# Install PyTorch separately for the RunPod CUDA version, then install this file.
--e .[models,test,wsi]
--e ../external/CONCH
+# Runtime dependencies for direct source-tree execution with:
+#   python -m SegmentationModel.inference.infer
+# Install the PyTorch wheel matching the machine's CUDA version before this file.
+numpy>=1.24,<2.0
+pandas>=2.0
+h5py>=3.9
+Pillow>=9.4
+tifffile>=2023.7.10
+imagecodecs>=2023.9.18
+PyYAML>=6.0
+tqdm>=4.64
+scikit-image>=0.21
+opencv-python-headless>=4.8
+huggingface_hub>=0.23
+torch>=2.1
+torchvision>=0.16
+transformers>=4.42,<5
+einops>=0.7
+openslide-python>=1.3
+
+# CONCH is the only external repository that must be importable as an installed
+# Python package. Modified TRIDENT and VISTA-PATH are loaded from external/ by
+# the pipeline itself. Run this requirements file from the repository root.
+-e ./external/CONCH

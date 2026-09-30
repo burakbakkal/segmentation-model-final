@@ -1,6 +1,6 @@
 """Evaluate saved categorical segmentation arrays.
 
-The :command:`SegmentationModel-evaluate` executable compares a NumPy label
+The :command:`python -m SegmentationModel.evaluation.evaluate` module compares a NumPy label
 array with a ground-truth NumPy array using the configured tissue ontology.  It
 prints multiclass segmentation metrics and can persist the same result as JSON.
 This command performs no model inference.
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         Process exit status.
     """
     return run_standalone_command(
-        configure_parser, "SegmentationModel-evaluate", argv
+        configure_parser, "python -m SegmentationModel.evaluation.evaluate", argv
     )
 
 
