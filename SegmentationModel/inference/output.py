@@ -701,7 +701,16 @@ def save_parent_inference(
             else 20.0
         )
         native_scale = source_magnification / target_magnification
-        exact_40x = magnification == "40x" and bool(batch.records)
+        source_is_native_40x = np.isclose(
+            source_magnification,
+            40.0,
+            rtol=0.01,
+        )
+        exact_40x = (
+            magnification == "40x"
+            and bool(batch.records)
+            and source_is_native_40x
+        )
         mask_started = time.perf_counter()
         value_to_class = {
             background_output_value: "background",
