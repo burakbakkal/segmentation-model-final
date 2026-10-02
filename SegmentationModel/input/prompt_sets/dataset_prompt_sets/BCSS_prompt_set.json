@@ -85,9 +85,14 @@
         "angioinvasion"
       ]
     },
-    "ductal carcinoma in situ": {
+    "dcis": {
       "aliases": [
-        "ductal carcinoma in situ"
+        "dcis"
+      ]
+    },
+    "other tissue": {
+      "aliases": [
+        "other tissue"
       ]
     }
   },
@@ -124,40 +129,118 @@
       "4": "necrosis or debris",
       "5": "glandular secretions",
       "6": "blood",
-      "7": "metaplasia NOS",
-      "8": "fat",
-      "9": "plasma cells",
-      "10": "other immune infiltrate",
-      "11": "mucoid material",
-      "12": "normal acinus or duct",
-      "13": "lymphatics",
-      "14": "nerve",
-      "15": "skin adnexa",
-      "16": "blood vessel",
-      "17": "angioinvasion",
-      "18": "ductal carcinoma in situ"
+      "8": "metaplasia NOS",
+      "9": "fat",
+      "10": "plasma cells",
+      "11": "other immune infiltrate",
+      "12": "mucoid material",
+      "13": "normal acinus or duct",
+      "14": "lymphatics",
+      "16": "nerve",
+      "17": "skin adnexa",
+      "18": "blood vessel",
+      "19": "angioinvasion",
+      "20": "dcis",
+      "21": "other tissue"
     }
   },
   "visualization": {
     "class_colors_rgb": {
-      "tumor": [217, 30, 30],
-      "stroma": [250, 194, 99],
-      "lymphocytic infiltrate": [44, 160, 44],
-      "necrosis or debris": [148, 103, 189],
-      "glandular secretions": [255, 215, 0],
-      "blood": [127, 0, 0],
-      "metaplasia NOS": [23, 190, 207],
-      "fat": [245, 237, 203],
-      "plasma cells": [227, 119, 194],
-      "other immune infiltrate": [0, 128, 0],
-      "mucoid material": [0, 255, 255],
-      "normal acinus or duct": [60, 133, 194],
-      "lymphatics": [31, 119, 180],
-      "nerve": [75, 0, 130],
-      "skin adnexa": [188, 189, 34],
-      "blood vessel": [255, 152, 150],
-      "angioinvasion": [140, 86, 75],
-      "ductal carcinoma in situ": [255, 127, 14]
+      "tumor": [
+        53,
+        97,
+        193
+      ],
+      "stroma": [
+        106,
+        194,
+        130
+      ],
+      "lymphocytic infiltrate": [
+        159,
+        35,
+        67
+      ],
+      "necrosis or debris": [
+        212,
+        132,
+        4
+      ],
+      "glandular secretions": [
+        9,
+        229,
+        197
+      ],
+      "blood": [
+        62,
+        70,
+        134
+      ],
+      "metaplasia NOS": [
+        168,
+        8,
+        8
+      ],
+      "fat": [
+        221,
+        105,
+        201
+      ],
+      "plasma cells": [
+        18,
+        202,
+        138
+      ],
+      "other immune infiltrate": [
+        71,
+        43,
+        75
+      ],
+      "mucoid material": [
+        124,
+        140,
+        12
+      ],
+      "normal acinus or duct": [
+        177,
+        237,
+        205
+      ],
+      "lymphatics": [
+        230,
+        78,
+        142
+      ],
+      "nerve": [
+        80,
+        16,
+        16
+      ],
+      "skin adnexa": [
+        133,
+        113,
+        209
+      ],
+      "blood vessel": [
+        186,
+        210,
+        146
+      ],
+      "angioinvasion": [
+        239,
+        51,
+        83
+      ],
+      "dcis": [
+        36,
+        148,
+        20
+      ],
+      "other tissue": [
+        89,
+        245,
+        213
+      ]
     }
   }
 }
